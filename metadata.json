@@ -1,0 +1,6 @@
+{
+  "name": "SARMENTO IMÓVEIS — CRM Imobiliário",
+  "description": "Sistema profissional de gestão comercial imobiliária com funil Kanban drag and drop, gestão de leads, tarefas de follow-up, relatórios e persistência em tempo real no Firebase.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

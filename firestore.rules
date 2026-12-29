@@ -1,0 +1,408 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net — default deny all paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Hardened Global Helpers
+    // -------------------------------------------------------------------------
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'suportelucassarmento@gmail.com'
+        || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isHexColor(val) {
+      return val is string && val.size() <= 20 && val.matches('^#[0-9a-fA-F]{6}$');
+    }
+
+    function isStageKey(val) {
+      return val is string && val.size() >= 1 && val.size() <= 64 && val.matches('^[A-Z0-9_]+$');
+    }
+
+    function isLeadOwner(leadId) {
+      return isValidId(leadId)
+        && exists(/databases/$(database)/documents/leads/$(leadId))
+        && get(/databases/$(database)/documents/leads/$(leadId)).data.userId == request.auth.uid;
+    }
+
+    // -------------------------------------------------------------------------
+    // Validation Blueprints (called on both create and update)
+    // -------------------------------------------------------------------------
+    function isValidAdminRecord(data, userId) {
+      return data.keys().hasAll(['userId', 'email', 'name', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'email', 'name', 'createdAt'])
+        && isValidId(data.userId)
+        && data.userId == userId
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 180
+        && data.name is string && data.name.size() <= 120
+        && data.createdAt is timestamp;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['id', 'name', 'email', 'phone', 'photoURL', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'email', 'phone', 'photoURL', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.id == userId
+        && data.name is string && data.name.size() <= 120
+        && data.email is string && data.email.size() <= 180
+        && data.phone is string && data.phone.size() <= 40
+        && data.photoURL is string && data.photoURL.size() <= 500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserSettings(data, userId) {
+      return data.keys().hasAll(['userId', 'theme', 'accentColor', 'brokerTitle', 'defaultFollowUpDays', 'overdueAlerts', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'theme', 'accentColor', 'brokerTitle', 'defaultFollowUpDays', 'overdueAlerts', 'updatedAt'])
+        && isValidId(data.userId)
+        && data.userId == userId
+        && data.theme in ['light', 'dark']
+        && isHexColor(data.accentColor)
+        && data.brokerTitle is string && data.brokerTitle.size() <= 100
+        && data.defaultFollowUpDays is number && data.defaultFollowUpDays >= 0 && data.defaultFollowUpDays <= 365
+        && data.overdueAlerts is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPipelineStage(data, stageId) {
+      return data.keys().hasAll(['id', 'userId', 'key', 'name', 'color', 'position', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'userId', 'key', 'name', 'color', 'position', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.id == stageId
+        && isValidId(data.userId)
+        && isStageKey(data.key)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 60
+        && isHexColor(data.color)
+        && data.position is number && data.position >= 0 && data.position <= 100
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLead(data, leadId) {
+      return data.keys().hasAll([
+          'id', 'userId', 'name', 'phone', 'whatsapp', 'email', 'city', 'neighborhood',
+          'propertyType', 'purpose', 'desiredRegion', 'minPrice', 'maxPrice', 'bedrooms',
+          'parkingSpaces', 'features', 'temperature', 'source', 'stage', 'assignedTo',
+          'notes', 'nextFollowUpAt', 'lastContactAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'userId', 'name', 'phone', 'whatsapp', 'email', 'city', 'neighborhood',
+          'propertyType', 'purpose', 'desiredRegion', 'minPrice', 'maxPrice', 'bedrooms',
+          'parkingSpaces', 'features', 'temperature', 'source', 'stage', 'assignedTo',
+          'notes', 'nextFollowUpAt', 'lastContactAt', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == leadId
+        && isValidId(data.userId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 140
+        && data.phone is string && data.phone.size() <= 40
+        && data.whatsapp is string && data.whatsapp.size() <= 40
+        && data.email is string && data.email.size() <= 180
+        && data.city is string && data.city.size() <= 100
+        && data.neighborhood is string && data.neighborhood.size() <= 100
+        && data.propertyType in ['Casa', 'Apartamento', 'Terreno', 'Imóvel comercial', 'Empreendimento']
+        && data.purpose in ['Compra', 'Aluguel', 'Investimento']
+        && data.desiredRegion is string && data.desiredRegion.size() <= 160
+        && data.minPrice is number && data.minPrice >= 0 && data.minPrice <= 1000000000
+        && data.maxPrice is number && data.maxPrice >= 0 && data.maxPrice <= 1000000000
+        && data.bedrooms is number && data.bedrooms >= 0 && data.bedrooms <= 50
+        && data.parkingSpaces is number && data.parkingSpaces >= 0 && data.parkingSpaces <= 50
+        && data.features is string && data.features.size() <= 500
+        && data.temperature in ['Quente', 'Morno', 'Frio']
+        && data.source in ['Instagram', 'Facebook', 'Google', 'Site', 'Indicação', 'Portal imobiliário', 'Tráfego pago', 'Outros']
+        && isStageKey(data.stage)
+        && data.assignedTo is string && data.assignedTo.size() <= 120
+        && data.notes is string && data.notes.size() <= 3000
+        && data.nextFollowUpAt is string && data.nextFollowUpAt.size() <= 40
+        && data.lastContactAt is string && data.lastContactAt.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTask(data, taskId) {
+      return data.keys().hasAll([
+          'id', 'userId', 'leadId', 'leadName', 'title', 'description',
+          'dueDate', 'dueTime', 'priority', 'status', 'completedAt',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'userId', 'leadId', 'leadName', 'title', 'description',
+          'dueDate', 'dueTime', 'priority', 'status', 'completedAt',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == taskId
+        && isValidId(data.userId)
+        && data.leadId is string && data.leadId.size() <= 128
+        && data.leadName is string && data.leadName.size() <= 140
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.description is string && data.description.size() <= 1500
+        && data.dueDate is string && data.dueDate.size() <= 20
+        && data.dueTime is string && data.dueTime.size() <= 10
+        && data.priority in ['Alta', 'Média', 'Baixa']
+        && data.status in ['Pendente', 'Em andamento', 'Concluída', 'Atrasada']
+        && data.completedAt is string && data.completedAt.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLeadHistory(data, historyId) {
+      return data.keys().hasAll([
+          'id', 'userId', 'leadId', 'leadName', 'action',
+          'description', 'previousStage', 'newStage', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'userId', 'leadId', 'leadName', 'action',
+          'description', 'previousStage', 'newStage', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && data.id == historyId
+        && isValidId(data.userId)
+        && isValidId(data.leadId)
+        && data.leadName is string && data.leadName.size() <= 140
+        && data.action in ['CADASTRO', 'CONTATO', 'ETAPA', 'VISITA', 'PROPOSTA', 'OBSERVACAO', 'TAREFA', 'EDICAO']
+        && data.description is string && data.description.size() >= 1 && data.description.size() <= 1000
+        && data.previousStage is string && data.previousStage.size() <= 64
+        && data.newStage is string && data.newStage.size() <= 64
+        && data.createdAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // /admins/{userId} — Trusted administrator allowlist
+    // -------------------------------------------------------------------------
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidId(userId)
+        && isValidAdminRecord(incoming(), userId)
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // -------------------------------------------------------------------------
+    // /users/{userId} — Broker PII isolated strictly to owner or admin
+    // -------------------------------------------------------------------------
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().id == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isOwner(userId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'email', 'phone', 'photoURL', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // -------------------------------------------------------------------------
+    // /settings/{userId}
+    // -------------------------------------------------------------------------
+    match /settings/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserSettings(incoming(), userId)
+        && incoming().userId == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(userId)
+        && isValidUserSettings(incoming(), userId)
+        && incoming().userId == existing().userId
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isOwner(userId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['theme', 'accentColor', 'brokerTitle', 'defaultFollowUpDays', 'overdueAlerts', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // -------------------------------------------------------------------------
+    // /pipeline_stages/{stageId}
+    // -------------------------------------------------------------------------
+    match /pipeline_stages/{stageId} {
+      allow get: if isValidId(stageId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow create: if isVerified()
+        && isValidId(stageId)
+        && isValidPipelineStage(incoming(), stageId)
+        && (incoming().userId == request.auth.uid || isAdmin())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(stageId)
+        && isValidPipelineStage(incoming(), stageId)
+        && incoming().id == existing().id
+        && incoming().userId == existing().userId
+        && incoming().key == existing().key
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            existing().userId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'color', 'position', 'updatedAt'])
+          )
+        );
+      allow delete: if isVerified()
+        && isValidId(stageId)
+        && (existing().userId == request.auth.uid || isAdmin());
+    }
+
+    // -------------------------------------------------------------------------
+    // /leads/{leadId}
+    // -------------------------------------------------------------------------
+    match /leads/{leadId} {
+      allow get: if isValidId(leadId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow create: if isVerified()
+        && isValidId(leadId)
+        && isValidLead(incoming(), leadId)
+        && (incoming().userId == request.auth.uid || isAdmin())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(leadId)
+        && isValidLead(incoming(), leadId)
+        && incoming().id == existing().id
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            existing().userId == request.auth.uid
+            && (
+              incoming().diff(existing()).affectedKeys().hasOnly(['stage', 'lastContactAt', 'updatedAt'])
+              || incoming().diff(existing()).affectedKeys().hasOnly([
+                'name', 'phone', 'whatsapp', 'email', 'city', 'neighborhood',
+                'propertyType', 'purpose', 'desiredRegion', 'minPrice', 'maxPrice',
+                'bedrooms', 'parkingSpaces', 'features', 'temperature', 'source',
+                'stage', 'assignedTo', 'notes', 'nextFollowUpAt', 'lastContactAt', 'updatedAt'
+              ])
+            )
+          )
+        );
+      allow delete: if isVerified()
+        && isValidId(leadId)
+        && (existing().userId == request.auth.uid || isAdmin());
+    }
+
+    // -------------------------------------------------------------------------
+    // /tasks/{taskId}
+    // -------------------------------------------------------------------------
+    match /tasks/{taskId} {
+      allow get: if isValidId(taskId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow create: if isVerified()
+        && isValidId(taskId)
+        && isValidTask(incoming(), taskId)
+        && (incoming().userId == request.auth.uid || isAdmin())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (incoming().leadId == '' || isLeadOwner(incoming().leadId) || isAdmin());
+      allow update: if isVerified()
+        && isValidId(taskId)
+        && isValidTask(incoming(), taskId)
+        && incoming().id == existing().id
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            existing().userId == request.auth.uid
+            && (incoming().leadId == '' || incoming().leadId == existing().leadId || isLeadOwner(incoming().leadId))
+            && (
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'completedAt', 'updatedAt'])
+              || incoming().diff(existing()).affectedKeys().hasOnly([
+                'leadId', 'leadName', 'title', 'description', 'dueDate', 'dueTime',
+                'priority', 'status', 'completedAt', 'updatedAt'
+              ])
+            )
+          )
+        );
+      allow delete: if isVerified()
+        && isValidId(taskId)
+        && (existing().userId == request.auth.uid || isAdmin());
+    }
+
+    // -------------------------------------------------------------------------
+    // /lead_history/{historyId} — Immutable append-only audit log per lead
+    // -------------------------------------------------------------------------
+    match /lead_history/{historyId} {
+      allow get: if isValidId(historyId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow create: if isVerified()
+        && isValidId(historyId)
+        && isValidLeadHistory(incoming(), historyId)
+        && (incoming().userId == request.auth.uid || isAdmin())
+        && incoming().createdAt == request.time
+        && (
+          isAdmin()
+          || (
+            existsAfter(/databases/$(database)/documents/leads/$(incoming().leadId))
+            && getAfter(/databases/$(database)/documents/leads/$(incoming().leadId)).data.userId == request.auth.uid
+          )
+        );
+      allow update: if false;
+      allow delete: if isVerified()
+        && isValidId(historyId)
+        && (existing().userId == request.auth.uid || isAdmin());
+    }
+  }
+}
