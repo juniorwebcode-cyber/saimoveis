@@ -1,10 +1,26 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Download, ExternalLink, LogOut, ShieldCheck, Trash2 } from 'lucide-react';
+import {
+  Calendar,
+  CheckCircle2,
+  Clock,
+  Download,
+  ExternalLink,
+  LogOut,
+  Mail,
+  MessageCircle,
+  RefreshCw,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { SALogo, downloadLogoAsset } from '../components/SALogo';
 import { useAuth } from '../context/AuthContext';
 import {
+  activateBrokerPlanAdmin,
   deleteTestimonial,
+  expireBrokerPlanAdmin,
   listAllBrokersAdmin,
   listAllLeadsAdmin,
   listAllPropertiesAdmin,
@@ -16,25 +32,50 @@ import {
   setBrokerStatusAdmin,
 } from '../lib/repository';
 import { FIREBASE_META } from '../lib/firebase';
-import { extractErrorMessage, formatBRL, formatDateBR } from '../lib/utils';
+import {
+  buildWhatsappUrl,
+  calcPlanTotal,
+  extractErrorMessage,
+  formatBRL,
+  formatBRLExact,
+  formatDateBR,
+  getBrokerRemainingDays,
+  isBrokerPlanExpired,
+} from '../lib/utils';
 import { updatePageSEO } from '../lib/seo';
-import type {
-  AuditLogRecord,
-  BrokerPrivate,
-  BrokerStatus,
-  LeadRecord,
-  PlatformConfig,
-  PropertyRecord,
-  TestimonialRecord,
+import {
+  ADMIN_BOOTSTRAP_EMAIL,
+  BROKER_PLANS,
+  MAX_PLAN_MONTHS,
+  MIN_PLAN_MONTHS,
+  type AuditLogRecord,
+  type BrokerPlanId,
+  type BrokerPrivate,
+  type BrokerStatus,
+  type LeadRecord,
+  type PlatformConfig,
+  type PropertyRecord,
+  type TestimonialRecord,
 } from '../types/domain';
 import { useToast } from '../components/Toast';
 
 type AdminTab = 'overview' | 'brokers' | 'properties' | 'config' | 'testimonials' | 'leads' | 'audit' | 'modules';
 
 export function AdminPage() {
-  const { user, authReady, isAdmin, platformConfig, refreshPlatformConfig, signOut } = useAuth();
+  const {
+    user,
+    authReady,
+    isAdmin,
+    platformConfig,
+    refreshPlatformConfig,
+    reloadUserSession,
+    resendVerificationEmail,
+    signInWithGoogle,
+    signOut,
+  } = useAuth();
   const navigate = useNavigate();
   const { showToast } = useToast();
+  const [verifyingBusy, setVerifyingBusy] = useState(false);
 
   const [tab, setTab] = useState<AdminTab>('overview');
   const [brokers, setBrokers] = useState<BrokerPrivate[]>([]);
@@ -49,6 +90,14 @@ export function AdminPage() {
   const [tAuthor, setTAuthor] = useState('');
   const [tRole, setTRole] = useState('');
   const [tQuote, setTQuote] = useState('');
+
+  // Broker plan filter & release modal state
+  const [brokerFilter, setBrokerFilter] = useState<'all' | 'pending' | 'active' | 'expired'>('all');
+  const [planModalBroker, setPlanModalBroker] = useState<BrokerPrivate | null>(null);
+  const [modalPlanId, setModalPlanId] = useState<BrokerPlanId>('site_crm');
+  const [modalMonths, setModalMonths] = useState(1);
+  const [modalExtend, setModalExtend] = useState(false);
+  const [releasing, setReleasing] = useState(false);
 
   useEffect(() => {
     updatePageSEO({ title: 'Super-Admin — SA Imóveis', noIndex: true });
@@ -97,18 +146,131 @@ export function AdminPage() {
     return <div className="min-h-[60vh] bg-[#F7F9FC] flex items-center justify-center"><p className="text-sm text-[#64748B]">Verificando permissões...</p></div>;
   }
 
+  const isPendingAdminVerification =
+    Boolean(user) &&
+    !isAdmin &&
+    user?.email?.toLowerCase() === ADMIN_BOOTSTRAP_EMAIL.toLowerCase() &&
+    !user?.emailVerified;
+
+  if (isPendingAdminVerification) {
+    return (
+      <div className="min-h-[75vh] bg-[#F7F9FC] flex items-center justify-center px-6 py-12">
+        <div className="max-w-lg w-full bg-white border border-[#D6E6F5] rounded-3xl p-8 md:p-10 text-center space-y-5 shadow-[0_18px_48px_-24px_rgba(11,58,110,0.24)]">
+          <span className="w-14 h-14 mx-auto rounded-full bg-[#E8F1FA] text-[#0B3A6E] flex items-center justify-center">
+            <Mail className="w-6 h-6" />
+          </span>
+          <div className="space-y-2">
+            <p className="text-[11px] font-bold tracking-[0.18em] uppercase text-[#1E6BB8]">
+              Confirmação de segurança
+            </p>
+            <h1 className="font-display text-3xl md:text-4xl text-[#0B3A6E]">
+              Confirme seu e-mail para liberar o Super-Admin
+            </h1>
+            <p className="text-sm text-[#64748B] leading-relaxed">
+              Enviamos um link de verificação para <strong className="text-[#0F172A]">{user?.email}</strong>. Abra o e-mail, clique no link de confirmação e depois clique no botão abaixo.
+            </p>
+          </div>
+
+          <div className="flex flex-col gap-2.5 pt-2">
+            <button
+              type="button"
+              disabled={verifyingBusy}
+              onClick={async () => {
+                setVerifyingBusy(true);
+                try {
+                  const ok = await reloadUserSession();
+                  if (ok) {
+                    showToast('E-mail verificado! Super-Admin liberado.', 'success');
+                  } else {
+                    showToast('O link ainda não foi confirmado na caixa de entrada. Confira também o spam.', 'info');
+                  }
+                } catch (err) {
+                  showToast(extractErrorMessage(err), 'error');
+                } finally {
+                  setVerifyingBusy(false);
+                }
+              }}
+              className="w-full h-12 rounded-full bg-[#0B3A6E] hover:bg-[#0A4A8A] disabled:opacity-60 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <RefreshCw className={`w-4 h-4 ${verifyingBusy ? 'animate-spin' : ''}`} />
+              Já cliquei no link — entrar no Super-Admin
+            </button>
+
+            <button
+              type="button"
+              disabled={verifyingBusy}
+              onClick={async () => {
+                setVerifyingBusy(true);
+                try {
+                  await resendVerificationEmail();
+                  showToast(`Novo link enviado para ${user?.email}.`, 'success');
+                } catch (err) {
+                  showToast(extractErrorMessage(err), 'error');
+                } finally {
+                  setVerifyingBusy(false);
+                }
+              }}
+              className="w-full h-11 rounded-full bg-[#F4F8FC] border border-[#D6E6F5] hover:bg-[#E8F1FA] text-[#0B3A6E] text-xs font-semibold cursor-pointer"
+            >
+              Reenviar e-mail de confirmação
+            </button>
+
+            <button
+              type="button"
+              disabled={verifyingBusy}
+              onClick={async () => {
+                setVerifyingBusy(true);
+                try {
+                  await signInWithGoogle();
+                } catch (err) {
+                  showToast(extractErrorMessage(err), 'error');
+                } finally {
+                  setVerifyingBusy(false);
+                }
+              }}
+              className="w-full h-11 rounded-full bg-white border border-[#D6E6F5] hover:border-[#0B3A6E] text-[#0B3A6E] text-xs font-semibold cursor-pointer"
+            >
+              Ou entrar direto com Google ({ADMIN_BOOTSTRAP_EMAIL})
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => void signOut()}
+            className="text-xs text-[#64748B] hover:text-[#0B3A6E] cursor-pointer"
+          >
+            Sair desta conta
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   if (!isAdmin) {
     return (
       <div className="min-h-[70vh] bg-[#F7F9FC] flex items-center justify-center px-6">
-        <div className="max-w-md w-full bg-white border border-[#D6E6F5] p-10 text-center">
-          <ShieldCheck className="w-8 h-8 text-[#0B3A6E] mx-auto mb-4" />
-          <h1 className="font-display text-3xl text-[#0B3A6E] mb-3">Acesso restrito ao Super-Admin</h1>
-          <p className="text-sm text-[#64748B] mb-6">
-            Esta área é exclusiva para administradores autorizados da SA Imóveis.
+        <div className="max-w-md w-full bg-white border border-[#D6E6F5] rounded-3xl p-10 text-center space-y-4">
+          <ShieldCheck className="w-8 h-8 text-[#0B3A6E] mx-auto" />
+          <h1 className="font-display text-3xl text-[#0B3A6E]">Acesso restrito ao Super-Admin</h1>
+          <p className="text-sm text-[#64748B]">
+            Esta área é exclusiva para o e-mail autorizado ({ADMIN_BOOTSTRAP_EMAIL}). Você está conectado como{' '}
+            <strong>{user?.email || 'visitante'}</strong>.
           </p>
-          <Link to="/painel" className="inline-flex px-6 py-2.5 bg-[#0B3A6E] text-white text-xs font-semibold rounded-full">
-            Voltar ao meu painel
-          </Link>
+          <div className="flex flex-col gap-2 pt-2">
+            <Link to="/painel" className="inline-flex items-center justify-center px-6 py-2.5 bg-[#0B3A6E] text-white text-xs font-semibold rounded-full">
+              Voltar ao meu painel
+            </Link>
+            <button
+              type="button"
+              onClick={async () => {
+                await signOut();
+                navigate('/login');
+              }}
+              className="text-xs font-semibold text-[#1E6BB8] hover:underline cursor-pointer"
+            >
+              Trocar de conta
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -154,9 +316,76 @@ export function AdminPage() {
     }
   };
 
-  const activeBrokers = brokers.filter((b) => b.status === 'active').length;
-  const pendingBrokers = brokers.filter((b) => b.status === 'pending').length;
-  const suspendedBrokers = brokers.filter((b) => b.status === 'suspended').length;
+  const openPlanModal = (b: BrokerPrivate) => {
+    setPlanModalBroker(b);
+    const nextPlanId: BrokerPlanId =
+      b.planId === 'site_only' || b.planId === 'site_crm' || b.planId === 'site_crm_annual'
+        ? b.planId
+        : 'site_only';
+    setModalPlanId(nextPlanId);
+    setModalMonths(
+      nextPlanId === 'site_crm_annual'
+        ? 12
+        : Math.max(MIN_PLAN_MONTHS, Math.min(MAX_PLAN_MONTHS, b.planMonths || 1))
+    );
+    setModalExtend(b.planStatus === 'active' && !isBrokerPlanExpired(b));
+  };
+
+  const handleReleasePlan = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!user || !planModalBroker) return;
+    setReleasing(true);
+    try {
+      await activateBrokerPlanAdmin(
+        user.uid,
+        user.email || 'Admin',
+        planModalBroker,
+        modalPlanId,
+        modalMonths,
+        modalExtend
+      );
+      showToast(
+        `Painel de ${planModalBroker.name} liberado (${BROKER_PLANS[modalPlanId].shortName} · ${modalMonths} ${modalMonths === 1 ? 'mês' : 'meses'}).`,
+        'success'
+      );
+      setPlanModalBroker(null);
+      await loadAll();
+    } catch (err) {
+      showToast(extractErrorMessage(err), 'error');
+    } finally {
+      setReleasing(false);
+    }
+  };
+
+  const handleExpirePlan = async (brokerUid: string, brokerName: string) => {
+    if (!user) return;
+    try {
+      await expireBrokerPlanAdmin(user.uid, user.email || 'Admin', brokerUid);
+      showToast(`Plano de ${brokerName} marcado como vencido / suspenso.`, 'info');
+      await loadAll();
+    } catch (err) {
+      showToast(extractErrorMessage(err), 'error');
+    }
+  };
+
+  const activeBrokers = brokers.filter((b) => b.status === 'active' && !isBrokerPlanExpired(b)).length;
+  const awaitingReleaseBrokers = brokers.filter((b) => b.status === 'pending' || b.planStatus === 'pending_payment').length;
+  const suspendedOrExpiredBrokers = brokers.filter((b) => b.status === 'suspended' || isBrokerPlanExpired(b)).length;
+  const siteOnlyActive = brokers.filter((b) => b.status === 'active' && !isBrokerPlanExpired(b) && b.planId === 'site_only').length;
+  const siteCrmActive = brokers.filter(
+    (b) => b.status === 'active' && !isBrokerPlanExpired(b) && (b.planId === 'site_crm' || b.planId === 'site_crm_annual')
+  ).length;
+  const totalContractedRevenue = brokers
+    .filter((b) => b.planStatus === 'active' && b.planTotalPrice)
+    .reduce((acc, b) => acc + (Number(b.planTotalPrice) || 0), 0);
+
+  const filteredBrokers = brokers.filter((b) => {
+    const expired = isBrokerPlanExpired(b);
+    if (brokerFilter === 'pending') return b.status === 'pending' || b.planStatus === 'pending_payment';
+    if (brokerFilter === 'active') return b.status === 'active' && !expired;
+    if (brokerFilter === 'expired') return b.status === 'suspended' || expired;
+    return true;
+  });
 
   const tabs: { id: AdminTab; label: string }[] = [
     { id: 'overview', label: 'Visão Geral' },
@@ -207,68 +436,242 @@ export function AdminPage() {
         ) : (
           <>
             {tab === 'overview' && (
-              <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
-                {[
-                  { label: 'Corretores ativos', val: activeBrokers },
-                  { label: 'Pendentes', val: pendingBrokers },
-                  { label: 'Suspensos', val: suspendedBrokers },
-                  { label: 'Imóveis totais', val: properties.length },
-                  { label: 'Leads totais', val: leads.length },
-                ].map((k) => (
-                  <div key={k.label} className="bg-white border border-[#E2E8F0] p-6">
-                    <p className="text-[11px] tracking-[0.12em] uppercase text-[#64748B] mb-2">{k.label}</p>
-                    <p className="font-display text-4xl text-[#0B3A6E] tabular-nums">{k.val}</p>
+              <div className="space-y-6">
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                  {[
+                    { label: 'Corretores ativos', val: activeBrokers },
+                    { label: 'Aguardando liberação', val: awaitingReleaseBrokers },
+                    { label: 'Só Site ativos', val: siteOnlyActive },
+                    { label: 'Site + CRM ativos', val: siteCrmActive },
+                  ].map((k) => (
+                    <div key={k.label} className="bg-white border border-[#D6E6F5] rounded-2xl p-6">
+                      <p className="text-[11px] tracking-[0.12em] uppercase text-[#64748B] mb-2">{k.label}</p>
+                      <p className="font-display text-4xl text-[#0B3A6E] tabular-nums">{k.val}</p>
+                    </div>
+                  ))}
+                </div>
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                  {[
+                    { label: 'Vencidos / Suspensos', val: suspendedOrExpiredBrokers },
+                    { label: 'Receita ativa registrada', val: formatBRLExact(totalContractedRevenue) },
+                    { label: 'Imóveis totais', val: properties.length },
+                    { label: 'Leads totais', val: leads.length },
+                  ].map((k) => (
+                    <div key={k.label} className="bg-white border border-[#E2E8F0] rounded-2xl p-6">
+                      <p className="text-[11px] tracking-[0.12em] uppercase text-[#64748B] mb-2">{k.label}</p>
+                      <p className="font-display text-3xl md:text-4xl text-[#0B3A6E] tabular-nums">{k.val}</p>
+                    </div>
+                  ))}
+                </div>
+                {awaitingReleaseBrokers > 0 && (
+                  <div className="bg-amber-50 border border-amber-200 rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
+                    <div className="flex items-center gap-3 text-sm text-amber-950">
+                      <Clock className="w-5 h-5 text-amber-700 shrink-0" />
+                      <span>
+                        Há <strong>{awaitingReleaseBrokers}</strong> {awaitingReleaseBrokers === 1 ? 'corretor aguardando' : 'corretores aguardando'} confirmação de pagamento / liberação de plano.
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBrokerFilter('pending');
+                        setTab('brokers');
+                      }}
+                      className="px-5 py-2 rounded-full bg-[#0B3A6E] text-white text-xs font-semibold cursor-pointer"
+                    >
+                      Ver pendentes
+                    </button>
                   </div>
-                ))}
+                )}
               </div>
             )}
 
             {tab === 'brokers' && (
-              <div className="bg-white border border-[#E2E8F0] overflow-x-auto">
-                {brokers.length === 0 ? (
-                  <p className="p-10 text-sm text-[#64748B] text-center">Nenhum corretor cadastrado ainda.</p>
-                ) : (
-                  <table className="w-full text-left text-sm min-w-[720px]">
-                    <thead className="bg-[#F7F9FC] border-b border-[#E2E8F0] text-[11px] uppercase tracking-[0.12em] text-[#64748B]">
-                      <tr>
-                        <th className="py-3 px-4">Corretor</th>
-                        <th className="py-3 px-4">Slug / CRECI</th>
-                        <th className="py-3 px-4">Status</th>
-                        <th className="py-3 px-4 text-right">Ações</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#F0F4F8]">
-                      {brokers.map((b) => (
-                        <tr key={b.ownerUid}>
-                          <td className="py-3 px-4">
-                            <p className="font-medium text-[#0F172A]">{b.name}</p>
-                            <p className="text-xs text-[#64748B]">{b.email}</p>
-                          </td>
-                          <td className="py-3 px-4 text-xs text-[#64748B]">
-                            /corretor/{b.slug}{b.creci ? ` · ${b.creci}` : ''}
-                          </td>
-                          <td className="py-3 px-4 text-xs font-medium text-[#0B3A6E] capitalize">{b.status}</td>
-                          <td className="py-3 px-4 text-right space-x-2 whitespace-nowrap">
-                            {b.status !== 'active' && (
-                              <button type="button" onClick={() => void handleBrokerStatus(b.ownerUid, 'active')} className="text-xs font-semibold text-[#0B3A6E] hover:underline cursor-pointer">
-                                Aprovar/Ativar
-                              </button>
-                            )}
-                            {b.status !== 'suspended' && (
-                              <button type="button" onClick={() => void handleBrokerStatus(b.ownerUid, 'suspended')} className="text-xs text-amber-800 hover:underline cursor-pointer">
-                                Suspender
-                              </button>
-                            )}
-                            <Link to={`/corretor/${b.slug}`} className="inline-flex items-center gap-1 text-xs text-[#1E6BB8] hover:underline">
-                              Site
-                              <ExternalLink className="w-3 h-3" />
-                            </Link>
-                          </td>
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center gap-2">
+                  {[
+                    { id: 'all' as const, label: `Todos (${brokers.length})` },
+                    { id: 'pending' as const, label: `Aguardando pgto (${awaitingReleaseBrokers})` },
+                    { id: 'active' as const, label: `Ativos (${activeBrokers})` },
+                    { id: 'expired' as const, label: `Vencidos / Suspensos (${suspendedOrExpiredBrokers})` },
+                  ].map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setBrokerFilter(f.id)}
+                      className={`px-4 py-1.5 rounded-full text-xs font-semibold border cursor-pointer transition-colors ${
+                        brokerFilter === f.id
+                          ? 'bg-[#0B3A6E] border-[#0B3A6E] text-white'
+                          : 'bg-white border-[#D6E6F5] text-[#0B3A6E] hover:bg-[#E8F1FA]'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="bg-white border border-[#D6E6F5] rounded-3xl overflow-hidden overflow-x-auto">
+                  {filteredBrokers.length === 0 ? (
+                    <p className="p-10 text-sm text-[#64748B] text-center">Nenhum corretor neste filtro.</p>
+                  ) : (
+                    <table className="w-full text-left text-sm min-w-[920px]">
+                      <thead className="bg-[#F7F9FC] border-b border-[#E2E8F0] text-[10px] font-bold uppercase tracking-[0.14em] text-[#64748B]">
+                        <tr>
+                          <th className="py-3.5 px-5">Corretor</th>
+                          <th className="py-3.5 px-4">Plano Escolhido</th>
+                          <th className="py-3.5 px-4">Meses / Total</th>
+                          <th className="py-3.5 px-4">Status & Vencimento</th>
+                          <th className="py-3.5 px-5 text-right">Controle</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )}
+                      </thead>
+                      <tbody className="divide-y divide-[#F0F4F8]">
+                        {filteredBrokers.map((b) => {
+                          const expired = isBrokerPlanExpired(b);
+                          const remaining = getBrokerRemainingDays(b);
+                          const planDef = b.planId ? BROKER_PLANS[b.planId] : null;
+                          const waBrokerUrl = b.whatsapp
+                            ? buildWhatsappUrl(
+                                b.whatsapp,
+                                `Olá ${b.name}, aqui é do suporte SA Imóveis sobre o seu plano ${planDef ? planDef.shortName : ''}.`
+                              )
+                            : null;
+                          return (
+                            <tr key={b.ownerUid} className="hover:bg-[#FAFBFD]">
+                              <td className="py-4 px-5">
+                                <p className="font-semibold text-[#0F172A]">{b.name}</p>
+                                <p className="text-xs text-[#64748B]">{b.email}</p>
+                                <p className="text-[11px] text-[#1E6BB8] mt-0.5">
+                                  /corretor/{b.slug}{b.creci ? ` · CRECI ${b.creci}` : ''}
+                                </p>
+                              </td>
+                              <td className="py-4 px-4">
+                                {planDef ? (
+                                  <span
+                                    className={`inline-flex items-center gap-1 px-3 py-1 rounded-full text-[11px] font-semibold ${
+                                      planDef.includesCrm
+                                        ? 'bg-[#0B3A6E] text-white'
+                                        : 'bg-[#E8F1FA] text-[#0B3A6E]'
+                                    }`}
+                                  >
+                                    {planDef.includesCrm && <Sparkles className="w-3 h-3 text-[#93C5FD]" />}
+                                    {planDef.shortName}
+                                  </span>
+                                ) : (
+                                  <span className="text-xs text-[#94A3B8]">Não escolhido</span>
+                                )}
+                                {planDef && (
+                                  <p className="text-[11px] text-[#64748B] mt-1 tabular-nums">
+                                    {planDef.annualPrice
+                                      ? `${formatBRLExact(planDef.annualPrice)}/ano`
+                                      : `${formatBRLExact(planDef.monthlyPrice)}/mês`}
+                                  </p>
+                                )}
+                              </td>
+                              <td className="py-4 px-4 tabular-nums">
+                                {b.planMonths ? (
+                                  <>
+                                    <p className="text-xs font-semibold text-[#0B3A6E]">
+                                      {b.planMonths} {b.planMonths === 1 ? 'mês' : 'meses'}
+                                    </p>
+                                    <p className="text-xs text-[#64748B]">
+                                      {formatBRLExact(b.planTotalPrice ?? (planDef ? calcPlanTotal(planDef.id, b.planMonths) : 0))}
+                                    </p>
+                                  </>
+                                ) : (
+                                  <span className="text-xs text-[#94A3B8]">—</span>
+                                )}
+                              </td>
+                              <td className="py-4 px-4">
+                                {b.status === 'active' && !expired ? (
+                                  <div>
+                                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 text-[11px] font-semibold">
+                                      <CheckCircle2 className="w-3 h-3" />
+                                      Liberado
+                                    </span>
+                                    <p className="text-[11px] text-[#64748B] mt-1 tabular-nums">
+                                      {b.planExpiresAt
+                                        ? `Até ${formatDateBR(b.planExpiresAt)} (${remaining ?? 0}d)`
+                                        : 'Sem vencimento definido'}
+                                    </p>
+                                  </div>
+                                ) : expired ? (
+                                  <div>
+                                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-red-50 text-red-800 border border-red-200 text-[11px] font-semibold">
+                                      Vencido
+                                    </span>
+                                    <p className="text-[11px] text-[#64748B] mt-1 tabular-nums">
+                                      {formatDateBR(b.planExpiresAt)}
+                                    </p>
+                                  </div>
+                                ) : b.planStatus === 'pending_payment' ? (
+                                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-semibold">
+                                    <Clock className="w-3 h-3" />
+                                    Aguardando pgto
+                                  </span>
+                                ) : b.status === 'suspended' ? (
+                                  <span className="inline-flex px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[11px] font-semibold">
+                                    Suspenso
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex px-2.5 py-0.5 rounded-full bg-blue-50 text-[#0B3A6E] text-[11px] font-semibold">
+                                    Pendente
+                                  </span>
+                                )}
+                              </td>
+                              <td className="py-4 px-5 text-right whitespace-nowrap">
+                                <div className="inline-flex items-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => openPlanModal(b)}
+                                    className="px-3.5 py-1.5 rounded-full bg-[#0B3A6E] hover:bg-[#0A4A8A] text-white text-xs font-semibold cursor-pointer"
+                                  >
+                                    {b.status === 'active' && !expired ? 'Ajustar / Renovar' : 'Liberar painel'}
+                                  </button>
+                                  {waBrokerUrl && (
+                                    <a
+                                      href={waBrokerUrl}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      title="Falar no WhatsApp do corretor"
+                                      className="w-8 h-8 rounded-full bg-[#E8FBF0] hover:bg-[#25D366] text-[#128C43] hover:text-white inline-flex items-center justify-center transition-colors"
+                                    >
+                                      <MessageCircle className="w-3.5 h-3.5" />
+                                    </a>
+                                  )}
+                                  {b.status === 'active' && !expired && (
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleExpirePlan(b.ownerUid, b.name)}
+                                      className="px-3 py-1.5 rounded-full border border-red-200 text-red-700 hover:bg-red-50 text-xs font-semibold cursor-pointer"
+                                    >
+                                      Expirar
+                                    </button>
+                                  )}
+                                  {b.status !== 'suspended' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleBrokerStatus(b.ownerUid, 'suspended')}
+                                      className="text-xs text-amber-800 hover:underline cursor-pointer px-1"
+                                    >
+                                      Suspender
+                                    </button>
+                                  )}
+                                  <Link
+                                    to={`/corretor/${b.slug}`}
+                                    className="inline-flex items-center gap-1 text-xs text-[#1E6BB8] hover:underline px-1"
+                                  >
+                                    Site
+                                    <ExternalLink className="w-3 h-3" />
+                                  </Link>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
               </div>
             )}
 
@@ -522,6 +925,171 @@ export function AdminPage() {
           </>
         )}
       </div>
+
+      {/* Plan Release / Edit Modal */}
+      {planModalBroker && (
+        <div
+          className="fixed inset-0 z-[100] bg-[#071F3C]/55 backdrop-blur-sm flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Liberar plano do corretor"
+        >
+          <form
+            onSubmit={handleReleasePlan}
+            className="w-full max-w-lg bg-white rounded-3xl border border-[#D6E6F5] shadow-2xl p-6 md:p-8 space-y-5"
+          >
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <p className="text-[10px] font-bold tracking-[0.18em] uppercase text-[#1E6BB8] mb-1">
+                  Controle de assinatura
+                </p>
+                <h2 className="font-display text-3xl text-[#0B3A6E]">
+                  {planModalBroker.name}
+                </h2>
+                <p className="text-xs text-[#64748B] mt-0.5">{planModalBroker.email}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPlanModalBroker(null)}
+                className="w-9 h-9 rounded-full bg-[#F4F8FC] hover:bg-[#E8F1FA] text-[#0B3A6E] flex items-center justify-center cursor-pointer"
+                aria-label="Fechar modal"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {planModalBroker.planId && planModalBroker.planMonths && (
+              <div className="bg-[#F4F8FC] border border-[#DCE6F2] rounded-2xl p-3.5 text-xs text-[#334155]">
+                Solicitação do corretor:{' '}
+                <strong className="text-[#0B3A6E]">
+                  {BROKER_PLANS[planModalBroker.planId].name}
+                </strong>{' '}
+                por{' '}
+                <strong className="text-[#0B3A6E]">
+                  {planModalBroker.planMonths} {planModalBroker.planMonths === 1 ? 'mês' : 'meses'}
+                </strong>{' '}
+                ({formatBRLExact(planModalBroker.planTotalPrice ?? calcPlanTotal(planModalBroker.planId, planModalBroker.planMonths))})
+              </div>
+            )}
+
+            <div className="space-y-2">
+              <label className="block text-xs font-semibold text-[#0F172A]">Plano a liberar</label>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                {(['site_only', 'site_crm', 'site_crm_annual'] as BrokerPlanId[]).map((pid) => {
+                  const p = BROKER_PLANS[pid];
+                  const active = modalPlanId === pid;
+                  const isAnnual = Boolean(p.annualPrice && p.fixedMonths);
+                  return (
+                    <button
+                      key={pid}
+                      type="button"
+                      onClick={() => {
+                        setModalPlanId(pid);
+                        if (p.fixedMonths) setModalMonths(p.fixedMonths);
+                      }}
+                      className={`p-3.5 rounded-2xl border-2 text-left transition-colors cursor-pointer ${
+                        active
+                          ? 'border-[#0B3A6E] bg-[#F4F8FC]'
+                          : 'border-[#DCE6F2] bg-white hover:border-[#1E6BB8]/50'
+                      }`}
+                    >
+                      <p className="text-xs font-bold text-[#0B3A6E]">
+                        {isAnnual ? 'Anual Completo' : p.shortName}
+                      </p>
+                      <p className="text-xs text-[#1E6BB8] font-semibold mt-0.5 tabular-nums">
+                        {isAnnual ? `${formatBRLExact(p.annualPrice)}/ano` : `${formatBRLExact(p.monthlyPrice)}/mês`}
+                      </p>
+                      <p className="text-[10px] text-[#64748B] mt-1">
+                        {isAnnual
+                          ? '12 meses · Site + CRM'
+                          : p.includesCrm
+                            ? 'Libera site + CRM'
+                            : 'Somente site'}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-semibold text-[#0F172A] flex items-center gap-1.5">
+                  <Calendar className="w-3.5 h-3.5 text-[#1E6BB8]" />
+                  {modalPlanId === 'site_crm_annual' ? 'Período anual fixo (12 meses)' : 'Meses a liberar (1 a 12)'}
+                </label>
+                <span className="font-display text-2xl font-semibold text-[#0B3A6E] tabular-nums">
+                  {modalPlanId === 'site_crm_annual' ? 12 : modalMonths}{' '}
+                  {(modalPlanId === 'site_crm_annual' ? 12 : modalMonths) === 1 ? 'mês' : 'meses'}
+                </span>
+              </div>
+              <input
+                type="range"
+                min={MIN_PLAN_MONTHS}
+                max={MAX_PLAN_MONTHS}
+                disabled={modalPlanId === 'site_crm_annual'}
+                value={modalPlanId === 'site_crm_annual' ? 12 : modalMonths}
+                onChange={(e) => setModalMonths(Number(e.target.value))}
+                className="w-full accent-[#0B3A6E] cursor-pointer disabled:opacity-50"
+              />
+              <div className="flex flex-wrap gap-1.5">
+                {[1, 2, 3, 6, 9, 12].map((q) => (
+                  <button
+                    key={q}
+                    type="button"
+                    disabled={modalPlanId === 'site_crm_annual'}
+                    onClick={() => setModalMonths(q)}
+                    className={`px-3 py-1 rounded-full text-[11px] font-semibold border cursor-pointer disabled:opacity-50 ${
+                      (modalPlanId === 'site_crm_annual' ? 12 : modalMonths) === q
+                        ? 'bg-[#0B3A6E] border-[#0B3A6E] text-white'
+                        : 'bg-white border-[#D6E6F5] text-[#0B3A6E]'
+                    }`}
+                  >
+                    {q}m
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {planModalBroker.planStatus === 'active' && !isBrokerPlanExpired(planModalBroker) && (
+              <label className="flex items-center gap-2 text-xs text-[#334155] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={modalExtend}
+                  onChange={(e) => setModalExtend(e.target.checked)}
+                  className="accent-[#0B3A6E]"
+                />
+                <span>Somar estes meses a partir do vencimento atual ({formatDateBR(planModalBroker.planExpiresAt)})</span>
+              </label>
+            )}
+
+            <div className="rounded-2xl bg-[#E8F1FA]/70 border border-[#D6E6F5] p-4 flex items-center justify-between">
+              <span className="text-xs font-semibold text-[#0B3A6E]">Total referente ao período</span>
+              <span className="font-display text-3xl font-semibold text-[#0B3A6E] tabular-nums">
+                {formatBRLExact(calcPlanTotal(modalPlanId, modalMonths))}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => setPlanModalBroker(null)}
+                className="px-5 py-2.5 rounded-full border border-[#D6E6F5] text-xs font-semibold text-[#0B3A6E] hover:bg-[#F4F8FC] cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={releasing}
+                className="inline-flex items-center gap-1.5 px-6 py-2.5 rounded-full bg-[#0B3A6E] hover:bg-[#0A4A8A] disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                {releasing ? 'Liberando...' : 'Confirmar e liberar painel'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

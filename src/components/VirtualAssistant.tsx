@@ -41,7 +41,7 @@ function buildAnswer(question: string, platformName: string, hasEmail: boolean, 
 
   if (q.includes('publicar') || q.includes('anunciar') || q.includes('cadastrar') || q.includes('corretor') || q.includes('login') || q.includes('senha')) {
     return {
-      text: `Para publicar imóveis, clique em “Área do Corretor” no topo e crie sua conta com e-mail e senha (ou Google). Em poucos passos você ativa seu painel isolado, envia fotos e vídeos reais e já publica no catálogo da ${platformName} e no seu próprio site.`,
+      text: `Para publicar imóveis, clique em “Painel do Corretor” no topo e crie sua conta com e-mail e senha (ou Google). Em poucos passos você ativa seu painel isolado, envia fotos e vídeos reais e já publica no catálogo da ${platformName} e no seu próprio site.`,
     };
   }
 

@@ -440,6 +440,24 @@
   animation: sa-hero-pan 18s ease-out forwards;
 }
 
+/* Individual broker hero slideshow Ken Burns + progress bar */
+@keyframes sa-ken-burns {
+  0% { transform: scale(1.0) translate3d(0%, 0%, 0); }
+  100% { transform: scale(1.08) translate3d(-1.4%, -0.8%, 0); }
+}
+.sa-slide-ken-burns {
+  animation: sa-ken-burns 7200ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform;
+}
+@keyframes sa-slide-progress {
+  0% { transform: scaleX(0); }
+  100% { transform: scaleX(1); }
+}
+.sa-slide-progress-bar {
+  animation: sa-slide-progress 6500ms linear forwards;
+  transform-origin: left;
+}
+
 /* Smooth modern card hover lift */
 .sa-card-lift {
   transition: transform 280ms cubic-bezier(0.16, 1, 0.3, 1), border-color 240ms ease, box-shadow 280ms cubic-bezier(0.16, 1, 0.3, 1);
@@ -567,7 +585,9 @@ a.rounded-full {
   .sa-cine-camera,
   .sa-cine-mark,
   .sa-cine-shadow,
-  .sa-cine-sweep-rect {
+  .sa-cine-sweep-rect,
+  .sa-slide-ken-burns,
+  .sa-slide-progress-bar {
     animation: none;
   }
   .editorial-link::after,

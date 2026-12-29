@@ -1,4 +1,12 @@
-import { SUPPORT_EMAIL, SUPPORT_WHATSAPP, SUPPORT_WHATSAPP_DIGITS, type LeadRecord } from '../types/domain';
+import {
+  BROKER_PLANS,
+  SUPPORT_EMAIL,
+  SUPPORT_WHATSAPP,
+  SUPPORT_WHATSAPP_DIGITS,
+  type BrokerPlanId,
+  type BrokerPrivate,
+  type LeadRecord,
+} from '../types/domain';
 
 export function slugify(input: string, maxLength = 64): string {
   const cleaned = input
@@ -20,6 +28,125 @@ export function formatBRL(value: number | undefined | null, priceOnRequest?: boo
     currency: 'BRL',
     maximumFractionDigits: 0,
   }).format(value);
+}
+
+export function formatBRLExact(value: number | undefined | null): string {
+  const num = Number(value) || 0;
+  return new Intl.NumberFormat('pt-BR', {
+    style: 'currency',
+    currency: 'BRL',
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(num);
+}
+
+export function calcPlanTotal(planId: BrokerPlanId, months: number): number {
+  const plan = BROKER_PLANS[planId];
+  if (plan.annualPrice && plan.fixedMonths) {
+    return plan.annualPrice;
+  }
+  const clamped = Math.max(1, Math.min(12, Math.round(months || 1)));
+  return Math.round(plan.monthlyPrice * clamped * 100) / 100;
+}
+
+export function getTimestampMs(timestampValue: unknown): number | null {
+  if (!timestampValue) return null;
+  try {
+    if (typeof timestampValue === 'object' && timestampValue !== null && 'toMillis' in timestampValue) {
+      return Number((timestampValue as { toMillis: () => number }).toMillis());
+    }
+    if (typeof timestampValue === 'object' && timestampValue !== null && 'toDate' in timestampValue) {
+      return (timestampValue as { toDate: () => Date }).toDate().getTime();
+    }
+    if (typeof timestampValue === 'object' && timestampValue !== null && 'seconds' in timestampValue) {
+      return Number((timestampValue as { seconds: number }).seconds) * 1000;
+    }
+    const d = new Date(String(timestampValue));
+    if (Number.isNaN(d.getTime())) return null;
+    return d.getTime();
+  } catch {
+    return null;
+  }
+}
+
+export function isBrokerPlanExpired(broker: BrokerPrivate | null | undefined): boolean {
+  if (!broker) return false;
+  if (broker.planStatus === 'expired') return true;
+  if (broker.planStatus !== 'active') return false;
+  const expiresMs = getTimestampMs(broker.planExpiresAt);
+  if (expiresMs === null) return false;
+  return expiresMs <= Date.now();
+}
+
+export function getBrokerRemainingDays(broker: BrokerPrivate | null | undefined): number | null {
+  if (!broker || broker.planStatus !== 'active') return null;
+  const expiresMs = getTimestampMs(broker.planExpiresAt);
+  if (expiresMs === null) return null;
+  return Math.max(0, Math.ceil((expiresMs - Date.now()) / (1000 * 60 * 60 * 24)));
+}
+
+export function isBrokerPanelUnlocked(broker: BrokerPrivate | null | undefined): boolean {
+  if (!broker) return false;
+  if (broker.status !== 'active') return false;
+  if (broker.planStatus === 'expired' || broker.planStatus === 'unselected' || broker.planStatus === 'pending_payment') {
+    return false;
+  }
+  if (broker.planStatus === 'active') {
+    return !isBrokerPlanExpired(broker);
+  }
+  // Legacy brokers created before plans existed (no planStatus field) stay unlocked
+  return broker.planStatus === undefined;
+}
+
+export function hasCrmAccess(broker: BrokerPrivate | null | undefined): boolean {
+  if (!broker) return false;
+  if (!isBrokerPanelUnlocked(broker)) return false;
+  return broker.planId === 'site_crm' || broker.planId === 'site_crm_annual';
+}
+
+export function buildPlanWhatsappSummaryUrl(
+  rawSupportWhatsapp: string | undefined,
+  params: {
+    brokerName: string;
+    brokerEmail: string;
+    brokerSlug: string;
+    brokerCreci?: string;
+    brokerPhone?: string;
+    planId: BrokerPlanId;
+    months: number;
+    isRenewal?: boolean;
+  },
+  platformName = 'SA Imóveis'
+): string {
+  const plan = BROKER_PLANS[params.planId];
+  const months = plan.fixedMonths ?? Math.max(1, Math.min(12, Math.round(params.months || 1)));
+  const total = calcPlanTotal(params.planId, months);
+  const isAnnual = Boolean(plan.fixedMonths && plan.annualPrice);
+  const extra: string[] = [
+    `*Plano escolhido:* ${plan.name}`,
+    isAnnual
+      ? `*Modalidade:* Pagamento Anual Único (${formatBRLExact(total)} / 12 meses — equivale a ${formatBRLExact(plan.monthlyPrice)}/mês)`
+      : `*Valor mensal:* ${formatBRLExact(plan.monthlyPrice)}/mês`,
+    `*Período contratado:* ${months} ${months === 1 ? 'mês' : 'meses'}${isAnnual ? ' (1 ano completo)' : ''}`,
+    `*Valor total:* ${formatBRLExact(total)}`,
+    `*Site individual:* /corretor/${params.brokerSlug}`,
+  ];
+  if (params.brokerCreci?.trim()) extra.push(`*CRECI:* ${params.brokerCreci.trim()}`);
+  return buildSupportWhatsappSummaryUrl(
+    rawSupportWhatsapp,
+    {
+      origin: params.isRenewal ? 'Renovação / Upgrade de Plano' : 'Cadastro de Corretor — Escolha de Plano',
+      subject: `${params.isRenewal ? 'Renovação/Upgrade' : 'Contratação'} — ${plan.shortName} (${months} ${months === 1 ? 'mês' : 'meses'})`,
+      name: params.brokerName,
+      email: params.brokerEmail,
+      phone: params.brokerPhone,
+      extra,
+      message: isAnnual
+        ? `Olá! Acabei de escolher o ${plan.name} por 1 ano completo (12 meses por ${formatBRLExact(total)}). Gostaria de combinar o pagamento para liberação do meu painel.`
+        : `Olá! Acabei de escolher o ${plan.name} por ${months} ${months === 1 ? 'mês' : 'meses'} (total ${formatBRLExact(total)}). Gostaria de combinar o pagamento para liberação do meu painel.`,
+    },
+    platformName
+  );
 }
 
 export function formatArea(value?: number): string {

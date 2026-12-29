@@ -51,8 +51,9 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return isVerified() && (
-        request.auth.token.email == 'nonhu2490@gmail.com' ||
+      return isSignedIn() && (
+        request.auth.uid == 'Sjd3F2meR3ZKF6uOdkVs84DBOAb2' ||
+        (isVerified() && request.auth.token.email == 'suportelucassarmento@gmail.com') ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }
@@ -112,7 +113,10 @@ service cloud.firestore {
           'creci', 'city', 'neighborhoods', 'bio', 'signature', 'avatarUrl', 'logoUrl',
           'heroUrl', 'heroVideoUrl', 'instagram', 'website', 'watermarkEnabled',
           'watermarkPosition', 'watermarkOpacity', 'watermarkScale', 'watermarkMargin',
-          'watermarkShadow', 'gaMeasurementId', 'status', 'role', 'createdAt', 'updatedAt'
+          'watermarkShadow', 'gaMeasurementId', 'status', 'role',
+          'planId', 'planMonths', 'planMonthlyPrice', 'planTotalPrice',
+          'planStatus', 'planRequestedAt', 'planActivatedAt', 'planExpiresAt',
+          'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.ownerUid) &&
         isValidBrokerSlug(data.slug) &&
@@ -141,6 +145,14 @@ service cloud.firestore {
         isOptString(data, 'gaMeasurementId', 40) &&
         data.status in ['pending', 'active', 'suspended', 'rejected'] &&
         data.role == 'broker' &&
+        (!('planId' in data) || data.planId in ['site_only', 'site_crm', 'site_crm_annual']) &&
+        (!('planMonths' in data) || (data.planMonths is number && data.planMonths >= 1 && data.planMonths <= 12)) &&
+        (!('planMonthlyPrice' in data) || (data.planMonthlyPrice is number && data.planMonthlyPrice >= 0 && data.planMonthlyPrice <= 500)) &&
+        (!('planTotalPrice' in data) || (data.planTotalPrice is number && data.planTotalPrice >= 0 && data.planTotalPrice <= 6000)) &&
+        (!('planStatus' in data) || data.planStatus in ['unselected', 'pending_payment', 'active', 'expired']) &&
+        (!('planRequestedAt' in data) || data.planRequestedAt is timestamp) &&
+        (!('planActivatedAt' in data) || data.planActivatedAt is timestamp) &&
+        (!('planExpiresAt' in data) || data.planExpiresAt is timestamp) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -381,7 +393,15 @@ service cloud.firestore {
         incoming().role == 'broker' &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
-        (isAdmin() || (incoming().status == (registrationIsOpen() ? 'active' : 'pending')));
+        (
+          isAdmin() ||
+          (
+            incoming().status == 'pending' &&
+            (!('planStatus' in incoming()) || incoming().planStatus == 'unselected') &&
+            !('planActivatedAt' in incoming()) &&
+            !('planExpiresAt' in incoming())
+          )
+        );
       allow update: if isValidId(brokerId) &&
         isValidBrokerPrivate(incoming()) &&
         incoming().ownerUid == existing().ownerUid &&
@@ -399,6 +419,21 @@ service cloud.firestore {
               'heroUrl', 'heroVideoUrl', 'instagram', 'website', 'watermarkEnabled',
               'watermarkPosition', 'watermarkOpacity', 'watermarkScale', 'watermarkMargin',
               'watermarkShadow', 'gaMeasurementId', 'updatedAt'
+            ])
+          ) ||
+          (
+            isOwner(brokerId) &&
+            incoming().role == existing().role &&
+            incoming().status == existing().status &&
+            incoming().planStatus == 'pending_payment' &&
+            incoming().planId in ['site_only', 'site_crm', 'site_crm_annual'] &&
+            incoming().planMonths is number && incoming().planMonths >= 1 && incoming().planMonths <= 12 &&
+            incoming().planRequestedAt == request.time &&
+            (!('planActivatedAt' in existing()) || incoming().planActivatedAt == existing().planActivatedAt) &&
+            (!('planExpiresAt' in existing()) || incoming().planExpiresAt == existing().planExpiresAt) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'planId', 'planMonths', 'planMonthlyPrice', 'planTotalPrice',
+              'planStatus', 'planRequestedAt', 'updatedAt'
             ])
           )
         );
@@ -608,14 +643,21 @@ service cloud.firestore {
     }
 
     // ---------------------------------------------------------
-    // Leads (Strictly isolated per brokerId or platform admin)
+    // Leads (Strictly isolated per brokerId + Site+CRM plan or platform admin)
     // ---------------------------------------------------------
+    function hasActiveCrmPlan(uid) {
+      return exists(/databases/$(database)/documents/brokers/$(uid)) &&
+        get(/databases/$(database)/documents/brokers/$(uid)).data.status == 'active' &&
+        get(/databases/$(database)/documents/brokers/$(uid)).data.planId in ['site_crm', 'site_crm_annual'] &&
+        get(/databases/$(database)/documents/brokers/$(uid)).data.planStatus == 'active';
+    }
+
     match /leads/{leadId} {
       allow get: if isValidId(leadId) && (
         isAdmin() ||
-        (isSignedIn() && existing().brokerId == request.auth.uid)
+        (isSignedIn() && existing().brokerId == request.auth.uid && hasActiveCrmPlan(request.auth.uid))
       );
-      allow list: if isAdmin() || (isSignedIn() && existing().brokerId == request.auth.uid);
+      allow list: if isAdmin() || (isSignedIn() && existing().brokerId == request.auth.uid && hasActiveCrmPlan(request.auth.uid));
       allow create: if isValidId(leadId) &&
         isValidLead(incoming()) &&
         incoming().status == 'new' &&
@@ -637,12 +679,13 @@ service cloud.firestore {
           (
             isSignedIn() &&
             existing().brokerId == request.auth.uid &&
+            hasActiveCrmPlan(request.auth.uid) &&
             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'notes', 'updatedAt'])
           )
         );
       allow delete: if isValidId(leadId) && (
         isAdmin() ||
-        (isSignedIn() && existing().brokerId == request.auth.uid)
+        (isSignedIn() && existing().brokerId == request.auth.uid && hasActiveCrmPlan(request.auth.uid))
       );
     }
 

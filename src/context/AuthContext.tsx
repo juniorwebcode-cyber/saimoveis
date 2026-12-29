@@ -15,6 +15,7 @@ import { auth, db, googleProvider } from '../lib/firebase';
 import { getBrokerPrivate, getPlatformConfig } from '../lib/repository';
 import {
   ADMIN_BOOTSTRAP_EMAIL,
+  ADMIN_BOOTSTRAP_UID,
   DEFAULT_PLATFORM_CONFIG,
   type BrokerPrivate,
   type PlatformConfig,
@@ -34,6 +35,8 @@ interface AuthContextValue {
   signOut: () => Promise<void>;
   refreshBroker: () => Promise<void>;
   refreshPlatformConfig: () => Promise<void>;
+  reloadUserSession: () => Promise<boolean>;
+  resendVerificationEmail: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -59,10 +62,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return;
     }
     try {
+      const uidAdmin = u.uid === ADMIN_BOOTSTRAP_UID;
       const emailAdmin =
         u.emailVerified && u.email?.toLowerCase() === ADMIN_BOOTSTRAP_EMAIL.toLowerCase();
       let dbAdmin = false;
-      if (!emailAdmin) {
+      if (!uidAdmin && !emailAdmin) {
         try {
           const snap = await getDoc(doc(db, 'admins', u.uid));
           dbAdmin = snap.exists();
@@ -70,7 +74,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           dbAdmin = false;
         }
       }
-      setIsAdmin(Boolean(emailAdmin || dbAdmin));
+      setIsAdmin(Boolean(uidAdmin || emailAdmin || dbAdmin));
 
       try {
         const b = await getBrokerPrivate(u.uid);
@@ -133,6 +137,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setBroker(b);
   }, [user]);
 
+  const reloadUserSession = useCallback(async (): Promise<boolean> => {
+    const current = auth.currentUser;
+    if (!current) return false;
+    await current.reload();
+    await current.getIdToken(true);
+    setUser(auth.currentUser);
+    await loadUserContext(auth.currentUser);
+    return Boolean(auth.currentUser?.emailVerified);
+  }, [loadUserContext]);
+
+  const resendVerificationEmail = useCallback(async () => {
+    const current = auth.currentUser;
+    if (!current) return;
+    await sendEmailVerification(current);
+  }, []);
+
   return (
     <AuthContext.Provider
       value={{
@@ -149,6 +169,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         signOut,
         refreshBroker,
         refreshPlatformConfig,
+        reloadUserSession,
+        resendVerificationEmail,
       }}
     >
       {children}

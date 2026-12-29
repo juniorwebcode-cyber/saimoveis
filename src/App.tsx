@@ -17,6 +17,7 @@ import { LandingPageView } from './pages/LandingPageView';
 import { PrivacyPage } from './pages/PrivacyPage';
 import { LoginPage } from './pages/LoginPage';
 import { BrokerPanelPage } from './pages/BrokerPanelPage';
+import { PlanSelectionPage } from './pages/PlanSelectionPage';
 import { AdminPage } from './pages/AdminPage';
 
 function ScrollManager() {
@@ -64,9 +65,11 @@ export default function App() {
               <Route path="/corretores" element={<PlatformLayout><BrokersDirectoryPage /></PlatformLayout>} />
               <Route path="/privacidade" element={<PlatformLayout><PrivacyPage /></PlatformLayout>} />
               <Route path="/login" element={<PlatformLayout><LoginPage /></PlatformLayout>} />
+              <Route path="/planos" element={<PlatformLayout><PlanSelectionPage /></PlatformLayout>} />
               <Route path="/painel" element={<BrokerPanelPage />} />
               <Route path="/admin" element={<AdminPage />} />
               <Route path="/corretor/:slug" element={<BrokerSitePage />} />
+              <Route path="/corretor/:brokerSlug/imovel/:slug" element={<PropertyDetailPage brokerMode />} />
               <Route path="/oferta/:slug" element={<LandingPageView />} />
               <Route
                 path="*"

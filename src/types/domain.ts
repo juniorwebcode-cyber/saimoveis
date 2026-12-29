@@ -6,8 +6,93 @@ export type WorkStatus = 'lancamento' | 'em_obras' | 'pronto';
 export type LeadSource = 'property' | 'broker_site' | 'platform' | 'landing_page';
 export type LeadStatus = 'new' | 'contacted' | 'qualified' | 'archived';
 export type WatermarkPosition = 'bottom-right' | 'bottom-left' | 'top-right' | 'top-left' | 'center';
+export type BrokerPlanId = 'site_only' | 'site_crm' | 'site_crm_annual';
+export type BrokerPlanStatus = 'unselected' | 'pending_payment' | 'active' | 'expired';
 
-export const ADMIN_BOOTSTRAP_EMAIL = 'nonhu2490@gmail.com';
+export interface BrokerPlanDefinition {
+  id: BrokerPlanId;
+  name: string;
+  shortName: string;
+  badge: string;
+  tagline: string;
+  monthlyPrice: number;
+  annualPrice?: number;
+  compareAtPrice?: number;
+  fixedMonths?: number;
+  includesCrm: boolean;
+  recommended?: boolean;
+  features: string[];
+}
+
+export const BROKER_PLANS: Record<BrokerPlanId, BrokerPlanDefinition> = {
+  site_only: {
+    id: 'site_only',
+    name: 'Plano Básico — Só Site',
+    shortName: 'Só Site',
+    badge: 'Essencial',
+    tagline: 'Ideal para quem quer presença profissional online com site individual exclusivo.',
+    monthlyPrice: 59.9,
+    includesCrm: false,
+    features: [
+      'Site individual exclusivo (/corretor/seu-nome)',
+      'Hero cinematográfico com fotos dos seus imóveis',
+      'Cadastro ilimitado de imóveis e empreendimentos',
+      'Marca d’água personalizada com sua logo',
+      'Botão direto para seu WhatsApp em cada anúncio',
+      'Presença automática no catálogo da SA Imóveis',
+    ],
+  },
+  site_crm: {
+    id: 'site_crm',
+    name: 'Plano Completo — Site + CRM',
+    shortName: 'Site + CRM',
+    badge: 'Mensal Completo',
+    tagline: 'Para corretores que querem site premium e gestão completa de leads e atendimentos.',
+    monthlyPrice: 99.9,
+    includesCrm: true,
+    features: [
+      'Tudo incluído no Plano Básico (Só Site)',
+      'CRM de Leads privado e isolado no seu painel',
+      'Funil de status: Novo, Contatado, Qualificado e Arquivado',
+      'Anotações internas e histórico por cliente',
+      'Exportação completa de contatos em CSV',
+      'Prioridade no suporte via WhatsApp',
+    ],
+  },
+  site_crm_annual: {
+    id: 'site_crm_annual',
+    name: 'Plano Anual Completo — Site + CRM (12 meses)',
+    shortName: 'Anual Completo · Site + CRM',
+    badge: 'Anual · Melhor Custo-Benefício',
+    tagline: 'Pacote fechado de 1 ano com tudo liberado: site individual premium e CRM completo com R$ 199,80 de economia.',
+    monthlyPrice: 83.25,
+    annualPrice: 999,
+    compareAtPrice: 1198.8,
+    fixedMonths: 12,
+    includesCrm: true,
+    recommended: true,
+    features: [
+      'Site individual exclusivo (/corretor/seu-nome) por 12 meses',
+      'CRM de Leads privado e completo liberado por 1 ano',
+      'Hero cinematográfico com fotos, vídeos e marca d’água',
+      'Imóveis, empreendimentos e landing pages ilimitados',
+      'Funil de leads, anotações internas e exportação CSV',
+      'Economia de R$ 199,80 no ano (equivale a R$ 83,25/mês)',
+    ],
+  },
+};
+
+export const BROKER_PLAN_LIST: BrokerPlanDefinition[] = [
+  BROKER_PLANS.site_only,
+  BROKER_PLANS.site_crm,
+  BROKER_PLANS.site_crm_annual,
+];
+
+export const MIN_PLAN_MONTHS = 1;
+export const MAX_PLAN_MONTHS = 12;
+
+export const ADMIN_BOOTSTRAP_EMAIL = 'suportelucassarmento@gmail.com';
+export const ADMIN_BOOTSTRAP_UID = 'Sjd3F2meR3ZKF6uOdkVs84DBOAb2';
 export const SUPPORT_EMAIL = 'suportesaimoveis@gmail.com';
 export const SUPPORT_WHATSAPP = '+559982000708';
 export const SUPPORT_WHATSAPP_DIGITS = '559982000708';
@@ -115,6 +200,14 @@ export interface BrokerPrivate {
   gaMeasurementId: string;
   status: BrokerStatus;
   role: 'broker';
+  planId?: BrokerPlanId;
+  planMonths?: number;
+  planMonthlyPrice?: number;
+  planTotalPrice?: number;
+  planStatus?: BrokerPlanStatus;
+  planRequestedAt?: unknown;
+  planActivatedAt?: unknown;
+  planExpiresAt?: unknown;
   createdAt?: unknown;
   updatedAt?: unknown;
 }

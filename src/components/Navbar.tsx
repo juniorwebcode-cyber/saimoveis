@@ -5,7 +5,7 @@ import { useAuth } from '../context/AuthContext';
 import { SALogo } from './SALogo';
 
 export function Navbar() {
-  const { user, isAdmin, platformConfig } = useAuth();
+  const { user, platformConfig } = useAuth();
   const [scrolled, setScrolled] = useState(false);
   const [open, setOpen] = useState(false);
   const location = useLocation();
@@ -21,8 +21,8 @@ export function Navbar() {
     setOpen(false);
   }, [location.pathname]);
 
-  const primaryHref = user ? (isAdmin ? '/admin' : '/painel') : '/login';
-  const primaryLabel = user ? (isAdmin ? 'Super-Admin' : 'Meu Painel') : 'Área do Corretor';
+  const primaryHref = user ? '/painel' : '/login';
+  const primaryLabel = 'Painel do Corretor';
 
   return (
     <header
@@ -75,6 +75,12 @@ export function Navbar() {
             Financiamento
           </Link>
           <Link
+            to="/#planos"
+            className="editorial-link whitespace-nowrap shrink-0 transition-colors hover:text-[#0B3A6E]"
+          >
+            Planos
+          </Link>
+          <Link
             to="/#como-funciona"
             className="editorial-link whitespace-nowrap shrink-0 transition-colors hover:text-[#0B3A6E]"
           >
@@ -117,6 +123,9 @@ export function Navbar() {
             </Link>
             <Link to="/#simulador" className="py-3 text-base font-medium text-[#0F172A] border-b border-[#F0F4F8]">
               Financiamento
+            </Link>
+            <Link to="/#planos" className="py-3 text-base font-medium text-[#0F172A] border-b border-[#F0F4F8]">
+              Planos
             </Link>
             <Link to="/#como-funciona" className="py-3 text-base font-medium text-[#0F172A] border-b border-[#F0F4F8]">
               Como funciona

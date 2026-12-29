@@ -43,6 +43,7 @@ import { BrokerCard } from '../components/BrokerCard';
 import { LeadForm } from '../components/LeadForm';
 import { FinancingSimulator } from '../components/FinancingSimulator';
 import { PropertyAlertModal } from '../components/PropertyAlertModal';
+import { PlanPricingSection } from '../components/PlanPricingSection';
 import { SALogo } from '../components/SALogo';
 
 function renderHeroHeadline(title: string, italicWord: string) {
@@ -592,6 +593,9 @@ export function HomePage() {
           </Reveal>
         </div>
       </section>
+
+      {/* PLANS & PRICING */}
+      <PlanPricingSection />
 
       {/* FINANCING SIMULATOR (Match Imóveis signature feature) */}
       <section id="simulador" className="max-w-[1360px] mx-auto px-5 md:px-10 py-20 md:py-28">

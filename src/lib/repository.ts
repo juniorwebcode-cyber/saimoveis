@@ -9,13 +9,16 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  Timestamp,
   updateDoc,
   where,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import {
+  BROKER_PLANS,
   DEFAULT_PLATFORM_CONFIG,
   type AuditLogRecord,
+  type BrokerPlanId,
   type BrokerPrivate,
   type BrokerPublic,
   type BrokerStatus,
@@ -27,7 +30,7 @@ import {
   type PropertyRecord,
   type TestimonialRecord,
 } from '../types/domain';
-import { makeSafeId, slugify } from './utils';
+import { calcPlanTotal, getTimestampMs, makeSafeId, slugify } from './utils';
 
 // ------------------------------------------------------------------
 // Platform Configuration
@@ -162,8 +165,9 @@ export async function createBrokerProfile(
     watermarkMargin: 4,
     watermarkShadow: true,
     gaMeasurementId: '',
-    status: input.initialStatus,
+    status: 'pending' as BrokerStatus,
     role: 'broker' as const,
+    planStatus: 'unselected' as const,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
@@ -186,7 +190,7 @@ export async function createBrokerProfile(
     website: '',
     confirmedWhatsapp: privateData.whatsappConfirmed ? privateData.whatsapp : '',
     publicPhone: privateData.phone,
-    status: input.initialStatus,
+    status: 'pending' as BrokerStatus,
     publishedCount: 0,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
@@ -200,7 +204,7 @@ export async function createBrokerProfile(
     });
     await setDoc(doc(db, 'brokers', uid), privateData);
     await setDoc(doc(db, 'publicBrokers', uid), publicData);
-    await logAudit(uid, privateData.name, 'broker_registered', 'broker', uid, `Novo corretor cadastrado (${input.initialStatus})`);
+    await logAudit(uid, privateData.name, 'broker_registered', 'broker', uid, 'Novo corretor cadastrado (aguardando escolha de plano e liberação)');
     return privateData as unknown as BrokerPrivate;
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `brokers/${uid}`);
@@ -340,6 +344,108 @@ export async function setBrokerStatusAdmin(
     await updateDoc(doc(db, 'brokers', brokerUid), { status, updatedAt: serverTimestamp() });
     await updateDoc(doc(db, 'publicBrokers', brokerUid), { status, updatedAt: serverTimestamp() });
     await logAudit(adminUid, adminLabel, `broker_status_${status}`, 'broker', brokerUid, `Status alterado para ${status}`);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `brokers/${brokerUid}`);
+  }
+}
+
+export async function requestBrokerPlan(
+  uid: string,
+  brokerName: string,
+  planId: BrokerPlanId,
+  months: number
+): Promise<void> {
+  const planDef = BROKER_PLANS[planId];
+  const clampedMonths = planDef.fixedMonths ?? Math.max(1, Math.min(12, Math.round(months || 1)));
+  const monthlyPrice = planDef.monthlyPrice;
+  const totalPrice = calcPlanTotal(planId, clampedMonths);
+  try {
+    await updateDoc(doc(db, 'brokers', uid), {
+      planId,
+      planMonths: clampedMonths,
+      planMonthlyPrice: monthlyPrice,
+      planTotalPrice: totalPrice,
+      planStatus: 'pending_payment',
+      planRequestedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    await logAudit(
+      uid,
+      brokerName,
+      'broker_plan_requested',
+      'broker',
+      uid,
+      `Solicitou ${BROKER_PLANS[planId].shortName} por ${clampedMonths} ${clampedMonths === 1 ? 'mês' : 'meses'} (R$ ${totalPrice.toFixed(2)})`
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `brokers/${uid}`);
+  }
+}
+
+export async function activateBrokerPlanAdmin(
+  adminUid: string,
+  adminLabel: string,
+  broker: BrokerPrivate,
+  planId: BrokerPlanId,
+  months: number,
+  extendFromCurrent = false
+): Promise<void> {
+  const planDef = BROKER_PLANS[planId];
+  const clampedMonths = planDef.fixedMonths ?? Math.max(1, Math.min(12, Math.round(months || 1)));
+  const monthlyPrice = planDef.monthlyPrice;
+  const totalPrice = calcPlanTotal(planId, clampedMonths);
+
+  const nowMs = Date.now();
+  const currentExpMs = getTimestampMs(broker.planExpiresAt);
+  const baseDate = extendFromCurrent && currentExpMs && currentExpMs > nowMs ? new Date(currentExpMs) : new Date(nowMs);
+  const expiresDate = new Date(baseDate);
+  expiresDate.setMonth(expiresDate.getMonth() + clampedMonths);
+
+  try {
+    await updateDoc(doc(db, 'brokers', broker.ownerUid), {
+      status: 'active',
+      planId,
+      planMonths: clampedMonths,
+      planMonthlyPrice: monthlyPrice,
+      planTotalPrice: totalPrice,
+      planStatus: 'active',
+      planActivatedAt: serverTimestamp(),
+      planExpiresAt: Timestamp.fromDate(expiresDate),
+      updatedAt: serverTimestamp(),
+    });
+    await updateDoc(doc(db, 'publicBrokers', broker.ownerUid), {
+      status: 'active',
+      updatedAt: serverTimestamp(),
+    });
+    await logAudit(
+      adminUid,
+      adminLabel,
+      'broker_plan_activated',
+      'broker',
+      broker.ownerUid,
+      `Liberou ${BROKER_PLANS[planId].shortName} por ${clampedMonths} ${clampedMonths === 1 ? 'mês' : 'meses'} até ${expiresDate.toLocaleDateString('pt-BR')}`
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `brokers/${broker.ownerUid}`);
+  }
+}
+
+export async function expireBrokerPlanAdmin(
+  adminUid: string,
+  adminLabel: string,
+  brokerUid: string
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'brokers', brokerUid), {
+      status: 'suspended',
+      planStatus: 'expired',
+      updatedAt: serverTimestamp(),
+    });
+    await updateDoc(doc(db, 'publicBrokers', brokerUid), {
+      status: 'suspended',
+      updatedAt: serverTimestamp(),
+    });
+    await logAudit(adminUid, adminLabel, 'broker_plan_expired', 'broker', brokerUid, 'Plano expirado / painel suspenso');
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `brokers/${brokerUid}`);
   }

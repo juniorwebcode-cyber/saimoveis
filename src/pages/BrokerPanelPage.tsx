@@ -5,8 +5,10 @@ import {
   Copy,
   Download,
   ExternalLink,
+  Lock,
   LogOut,
   Plus,
+  Sparkles,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -34,10 +36,14 @@ import {
   extractErrorMessage,
   formatBRL,
   formatDateBR,
+  getBrokerRemainingDays,
+  hasCrmAccess,
+  isBrokerPanelUnlocked,
   slugify,
 } from '../lib/utils';
 import { updatePageSEO } from '../lib/seo';
 import {
+  BROKER_PLANS,
   PROPERTY_TYPES,
   type BrokerPrivate,
   type DevelopmentRecord,
@@ -130,12 +136,15 @@ export function BrokerPanelPage() {
   const [sWhatsapp, setSWhatsapp] = useState('');
   const [sWaConfirmed, setSWaConfirmed] = useState(false);
   const [sAvatar, setSAvatar] = useState('');
+  const [sLogo, setSLogo] = useState('');
   const [sHero, setSHero] = useState('');
   const [sHeroVideo, setSHeroVideo] = useState('');
   const [sIg, setSIg] = useState('');
   const [sWeb, setSWeb] = useState('');
   const [sGa, setSGa] = useState('');
   const [savingSettings, setSavingSettings] = useState(false);
+  const [settingsUploadPct, setSettingsUploadPct] = useState<number | null>(null);
+  const [settingsUploadLabel, setSettingsUploadLabel] = useState('');
 
   useEffect(() => {
     updatePageSEO({
@@ -146,8 +155,11 @@ export function BrokerPanelPage() {
 
   useEffect(() => {
     if (authReady && !user) navigate('/login', { replace: true });
-    if (authReady && brokerLoaded && user && !broker) navigate('/login', { replace: true });
-  }, [authReady, brokerLoaded, user, broker, navigate]);
+    if (authReady && brokerLoaded && user && !broker && !isAdmin) navigate('/login', { replace: true });
+    if (authReady && brokerLoaded && user && broker && !isAdmin && !isBrokerPanelUnlocked(broker)) {
+      navigate('/planos', { replace: true });
+    }
+  }, [authReady, brokerLoaded, user, broker, isAdmin, navigate]);
 
   useEffect(() => {
     if (!broker) return;
@@ -162,6 +174,7 @@ export function BrokerPanelPage() {
     setSWhatsapp(broker.whatsapp);
     setSWaConfirmed(broker.whatsappConfirmed);
     setSAvatar(broker.avatarUrl);
+    setSLogo(broker.logoUrl);
     setSHero(broker.heroUrl);
     setSHeroVideo(broker.heroVideoUrl);
     setSIg(broker.instagram);
@@ -170,14 +183,19 @@ export function BrokerPanelPage() {
   }, [broker]);
 
   const loadAll = useCallback(async () => {
-    if (!user) return;
+    if (!user || !broker) return;
+    if (!isAdmin && !isBrokerPanelUnlocked(broker)) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
+      const canReadLeads = isAdmin || hasCrmAccess(broker);
       const [p, d, l, ld] = await Promise.all([
         listMyProperties(user.uid),
         listMyDevelopments(user.uid),
         listMyLandingPages(user.uid),
-        listMyLeads(user.uid),
+        canReadLeads ? listMyLeads(user.uid) : Promise.resolve([]),
       ]);
       setProperties(p);
       setDevelopments(d);
@@ -188,7 +206,7 @@ export function BrokerPanelPage() {
     } finally {
       setLoading(false);
     }
-  }, [user, showToast]);
+  }, [user, broker, isAdmin, showToast]);
 
   useEffect(() => {
     if (authReady && user && broker) {
@@ -196,7 +214,7 @@ export function BrokerPanelPage() {
     }
   }, [authReady, user, broker, loadAll]);
 
-  if (!authReady || !brokerLoaded || !broker) {
+  if (!authReady || !brokerLoaded) {
     return (
       <div className="min-h-[60vh] bg-[#F7F9FC] flex items-center justify-center p-8">
         <p className="text-sm text-[#64748B]">Carregando painel isolado...</p>
@@ -204,6 +222,40 @@ export function BrokerPanelPage() {
     );
   }
 
+  if (!broker) {
+    return (
+      <div className="min-h-[70vh] bg-[#F7F9FC] flex items-center justify-center px-6">
+        <div className="max-w-md w-full bg-white border border-[#D6E6F5] rounded-3xl p-8 md:p-10 text-center space-y-4">
+          <h1 className="font-display text-3xl text-[#0B3A6E]">Painel do Corretor</h1>
+          <p className="text-sm text-[#64748B] leading-relaxed">
+            Você está conectado com a conta de Super-Admin (<strong className="text-[#0F172A]">{user?.email}</strong>). Para acessar ou criar um Painel do Corretor, entre com uma conta de corretor.
+          </p>
+          <div className="flex flex-col gap-2.5 pt-2">
+            <button
+              type="button"
+              onClick={async () => {
+                await signOut();
+                navigate('/login');
+              }}
+              className="w-full py-3 rounded-full bg-[#0B3A6E] hover:bg-[#0A4A8A] text-white text-xs font-semibold cursor-pointer"
+            >
+              Entrar ou cadastrar como corretor
+            </button>
+            <Link
+              to="/admin"
+              className="w-full py-3 rounded-full border border-[#D6E6F5] text-[#0B3A6E] hover:bg-[#E8F1FA] text-xs font-semibold"
+            >
+              Ir para Super-Admin
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const crmUnlocked = isAdmin || hasCrmAccess(broker);
+  const remainingDays = getBrokerRemainingDays(broker);
+  const currentPlanLabel = broker.planId ? BROKER_PLANS[broker.planId].shortName : 'Plano ativo';
   const publicUrl = `${window.location.origin}/corretor/${broker.slug}`;
   const publishedCount = properties.filter((p) => p.status === 'published').length;
   const hiddenOrDraftCount = properties.length - publishedCount;
@@ -294,10 +346,11 @@ export function BrokerPanelPage() {
       );
       setPCoverOriginal(origRes.url);
 
-      if (pWatermark && broker.logoUrl) {
+      const wmLogo = broker.logoUrl || '/sa-imoveis-logo.svg';
+      if (pWatermark && wmLogo) {
         const wm = await applyWatermarkToImage(file, {
           enabled: true,
-          logoUrl: broker.logoUrl,
+          logoUrl: wmLogo,
           position: broker.watermarkPosition || 'bottom-right',
           opacity: broker.watermarkOpacity || 24,
           scale: broker.watermarkScale || 14,
@@ -312,10 +365,66 @@ export function BrokerPanelPage() {
         setPCoverUrl(origRes.url);
         setUploadPct(100);
       }
-      showToast('Imagem enviada com sucesso.', 'success');
+      showToast(
+        origRes.provider === 'vercel-blob'
+          ? 'Imagem enviada para o Vercel Blob com sucesso.'
+          : 'Imagem enviada com sucesso.',
+        'success'
+      );
     } catch (err) {
       showToast(extractErrorMessage(err), 'error');
     } finally {
+      window.setTimeout(() => setUploadPct(null), 800);
+    }
+  };
+
+  const handleGalleryBatchUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []).slice(0, 12);
+    if (files.length === 0) return;
+    const wmLogo = broker.logoUrl || '/sa-imoveis-logo.svg';
+    setUploadPct(0);
+    const uploadedUrls: string[] = [];
+    try {
+      for (let i = 0; i < files.length; i++) {
+        const f = files[i];
+        let payload: File | Blob = f;
+        let outName = f.name;
+        if (pWatermark && wmLogo) {
+          try {
+            const wm = await applyWatermarkToImage(f, {
+              enabled: true,
+              logoUrl: wmLogo,
+              position: broker.watermarkPosition || 'bottom-right',
+              opacity: broker.watermarkOpacity || 24,
+              scale: broker.watermarkScale || 14,
+              margin: broker.watermarkMargin || 4,
+              shadow: broker.watermarkShadow ?? true,
+            });
+            payload = wm.blob;
+            outName = `galeria-${i + 1}.webp`;
+          } catch {
+            // fallback to original file if canvas watermarking fails
+          }
+        }
+        const res = await uploadTenantMedia(broker.ownerUid, 'images', payload, outName, (pct) => {
+          const overall = Math.round(((i + pct / 100) / files.length) * 100);
+          setUploadPct(overall);
+        });
+        uploadedUrls.push(res.url);
+      }
+      if (uploadedUrls.length > 0) {
+        const existing = pGalleryText
+          .split('\n')
+          .map((s) => s.trim())
+          .filter(Boolean);
+        const merged = [...existing, ...uploadedUrls].slice(0, 12);
+        setPGalleryText(merged.join('\n'));
+        showToast(`${uploadedUrls.length} foto(s) adicionada(s) à galeria.`, 'success');
+      }
+    } catch (err) {
+      showToast(extractErrorMessage(err), 'error');
+    } finally {
+      e.target.value = '';
       window.setTimeout(() => setUploadPct(null), 800);
     }
   };
@@ -337,6 +446,72 @@ export function BrokerPanelPage() {
     } catch (err) {
       showToast(extractErrorMessage(err), 'error');
     } finally {
+      window.setTimeout(() => setUploadPct(null), 800);
+    }
+  };
+
+  const handleSettingsMediaUpload = async (
+    kind: 'avatar' | 'logo' | 'hero' | 'heroVideo',
+    e: ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (kind === 'heroVideo' && file.size > 500 * 1024 * 1024) {
+      showToast('O vídeo excede o limite de 500 MB.', 'error');
+      return;
+    }
+    const labels = {
+      avatar: 'Foto do corretor',
+      logo: 'Logo marca',
+      hero: 'Capa do hero',
+      heroVideo: 'Vídeo do hero',
+    };
+    const folders = {
+      avatar: 'avatars' as const,
+      logo: 'branding' as const,
+      hero: 'heroes' as const,
+      heroVideo: 'videos' as const,
+    };
+    setSettingsUploadLabel(labels[kind]);
+    setSettingsUploadPct(0);
+    try {
+      const res = await uploadTenantMedia(broker.ownerUid, folders[kind], file, file.name, (pct) =>
+        setSettingsUploadPct(pct)
+      );
+      if (kind === 'avatar') setSAvatar(res.url);
+      if (kind === 'logo') setSLogo(res.url);
+      if (kind === 'hero') setSHero(res.url);
+      if (kind === 'heroVideo') setSHeroVideo(res.url);
+      showToast(
+        `${labels[kind]} enviada${res.provider === 'vercel-blob' ? ' para o Vercel Blob' : ''}. Clique em “Salvar configurações” para publicar.`,
+        'success'
+      );
+    } catch (err) {
+      showToast(extractErrorMessage(err), 'error');
+    } finally {
+      e.target.value = '';
+      window.setTimeout(() => {
+        setSettingsUploadPct(null);
+        setSettingsUploadLabel('');
+      }, 900);
+    }
+  };
+
+  const handleSimpleCoverUpload = async (
+    setter: (url: string) => void,
+    e: ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadPct(0);
+    try {
+      const res = await uploadTenantMedia(broker.ownerUid, 'images', file, file.name, (pct) => setUploadPct(pct));
+      setter(res.url);
+      showToast('Imagem enviada com sucesso.', 'success');
+    } catch (err) {
+      showToast(extractErrorMessage(err), 'error');
+    } finally {
+      e.target.value = '';
       window.setTimeout(() => setUploadPct(null), 800);
     }
   };
@@ -426,6 +601,7 @@ export function BrokerPanelPage() {
         whatsapp: sWhatsapp,
         whatsappConfirmed: sWaConfirmed,
         avatarUrl: sAvatar,
+        logoUrl: sLogo,
         heroUrl: sHero,
         heroVideoUrl: sHeroVideo,
         instagram: sIg,
@@ -524,7 +700,7 @@ export function BrokerPanelPage() {
     { id: 'developments', label: 'Empreendimentos' },
     { id: 'lps', label: 'Landing Pages' },
     { id: 'watermark', label: 'Marca d’Água' },
-    { id: 'leads', label: `Leads (${newLeadsCount})` },
+    { id: 'leads', label: crmUnlocked ? `CRM / Leads (${newLeadsCount})` : 'CRM (Upgrade)' },
     { id: 'settings', label: 'Meu Site' },
   ];
 
@@ -534,12 +710,25 @@ export function BrokerPanelPage() {
       <div className="bg-white border-b border-[#E2E8F0]">
         <div className="max-w-[1360px] mx-auto px-5 md:px-10 py-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div>
-            <p className="text-[11px] tracking-[0.16em] uppercase text-[#1E6BB8] mb-1">
-              Painel isolado · {broker.status === 'active' ? 'Ativo' : broker.status === 'pending' ? 'Aguardando aprovação' : 'Suspenso'}
-            </p>
+            <div className="flex flex-wrap items-center gap-2 mb-1.5">
+              <p className="text-[11px] tracking-[0.16em] uppercase text-[#1E6BB8]">
+                Painel isolado · {broker.status === 'active' ? 'Ativo' : broker.status === 'pending' ? 'Aguardando aprovação' : 'Suspenso'}
+              </p>
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#E8F1FA] text-[#0B3A6E] text-[10px] font-bold">
+                <Sparkles className="w-3 h-3 text-[#1E6BB8]" />
+                {currentPlanLabel}
+                {remainingDays !== null ? ` · ${remainingDays}d restantes` : ''}
+              </span>
+            </div>
             <h1 className="font-display text-3xl md:text-4xl text-[#0B3A6E]">{broker.name}</h1>
           </div>
           <div className="flex flex-wrap items-center gap-2.5">
+            <Link
+              to="/planos"
+              className="px-4 py-2 text-xs font-semibold text-[#1E6BB8] bg-[#F4F8FC] border border-[#D6E6F5] rounded-full hover:bg-[#E8F1FA]"
+            >
+              Meu plano
+            </Link>
             {isAdmin && (
               <Link
                 to="/admin"
@@ -799,9 +988,16 @@ export function BrokerPanelPage() {
                     )}
 
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                      <div>
-                        <label className="block text-xs font-medium mb-1">Galeria (1 URL HTTPS por linha, máx. 12)</label>
-                        <textarea rows={2} value={pGalleryText} onChange={(e) => setPGalleryText(e.target.value)} className="w-full p-2.5 border border-[#E2E8F0] text-xs" />
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="block text-xs font-medium">Galeria (upload múltiplo ou 1 URL por linha, máx. 12)</label>
+                          <label className="inline-flex items-center gap-1.5 px-3 py-1 bg-[#E8F1FA] hover:bg-[#D6E6F5] text-[#0B3A6E] text-[11px] font-semibold rounded-full cursor-pointer shrink-0">
+                            <Upload className="w-3 h-3" />
+                            Subir fotos
+                            <input type="file" accept="image/*" multiple onChange={handleGalleryBatchUpload} className="sr-only" />
+                          </label>
+                        </div>
+                        <textarea rows={2} value={pGalleryText} onChange={(e) => setPGalleryText(e.target.value)} placeholder="https://..." className="w-full p-2.5 border border-[#E2E8F0] text-xs" />
                       </div>
                       <div>
                         <label className="block text-xs font-medium mb-1">Link de Visita Virtual / Tour 360 (opcional)</label>
@@ -908,7 +1104,14 @@ export function BrokerPanelPage() {
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                     <input type="text" placeholder="Bairro" value={dNeighborhood} onChange={(e) => setDNeighborhood(e.target.value)} className="h-11 px-3 border border-[#E2E8F0] text-sm" />
                     <input type="text" placeholder="Tipologias (ex.: 2 e 3 suítes · 110–180 m²)" value={dTypologies} onChange={(e) => setDTypologies(e.target.value)} className="h-11 px-3 border border-[#E2E8F0] text-sm" />
-                    <input type="url" placeholder="URL da capa (HTTPS)" value={dCover} onChange={(e) => setDCover(e.target.value)} className="h-11 px-3 border border-[#E2E8F0] text-sm" />
+                    <div className="flex gap-2">
+                      <input type="url" placeholder="URL da capa (HTTPS)" value={dCover} onChange={(e) => setDCover(e.target.value)} className="flex-1 h-11 px-3 border border-[#E2E8F0] text-sm" />
+                      <label className="inline-flex items-center gap-1.5 px-3.5 h-11 border border-dashed border-[#1E6BB8] bg-[#F7F9FC] text-xs font-semibold text-[#0B3A6E] rounded-xl cursor-pointer shrink-0">
+                        <Upload className="w-3.5 h-3.5" />
+                        Subir
+                        <input type="file" accept="image/*" onChange={(e) => void handleSimpleCoverUpload(setDCover, e)} className="sr-only" />
+                      </label>
+                    </div>
                   </div>
                   <textarea rows={2} placeholder="Descrição breve" value={dDesc} onChange={(e) => setDDesc(e.target.value)} className="w-full p-3 border border-[#E2E8F0] text-sm" />
                   <div className="flex items-center gap-4">
@@ -962,7 +1165,14 @@ export function BrokerPanelPage() {
                       <option value="">Vincular a imóvel (opcional)</option>
                       {properties.map((p) => <option key={p.id} value={p.id}>{p.title}</option>)}
                     </select>
-                    <input type="url" placeholder="Imagem de capa (HTTPS)" value={lpCover} onChange={(e) => setLpCover(e.target.value)} className="h-11 px-3 border border-[#E2E8F0] text-sm" />
+                    <div className="flex gap-2">
+                      <input type="url" placeholder="Imagem de capa (HTTPS)" value={lpCover} onChange={(e) => setLpCover(e.target.value)} className="flex-1 h-11 px-3 border border-[#E2E8F0] text-sm" />
+                      <label className="inline-flex items-center gap-1.5 px-3.5 h-11 border border-dashed border-[#1E6BB8] bg-[#F7F9FC] text-xs font-semibold text-[#0B3A6E] rounded-xl cursor-pointer shrink-0">
+                        <Upload className="w-3.5 h-3.5" />
+                        Subir
+                        <input type="file" accept="image/*" onChange={(e) => void handleSimpleCoverUpload(setLpCover, e)} className="sr-only" />
+                      </label>
+                    </div>
                     <select value={lpStatus} onChange={(e) => setLpStatus(e.target.value as PropertyStatus)} className="h-11 px-3 border border-[#E2E8F0] text-sm bg-white">
                       <option value="published">Publicada</option>
                       <option value="draft">Rascunho</option>
@@ -1013,11 +1223,39 @@ export function BrokerPanelPage() {
               </div>
             )}
 
-            {/* LEADS */}
-            {tab === 'leads' && (
+            {/* LEADS / CRM */}
+            {tab === 'leads' && !crmUnlocked && (
+              <div className="max-w-2xl mx-auto bg-white border border-[#D6E6F5] rounded-3xl p-8 md:p-12 text-center space-y-5 shadow-[0_14px_40px_-24px_rgba(11,58,110,0.2)]">
+                <span className="w-14 h-14 mx-auto rounded-full bg-[#E8F1FA] text-[#0B3A6E] flex items-center justify-center">
+                  <Lock className="w-6 h-6" />
+                </span>
+                <div className="space-y-2">
+                  <p className="text-[11px] font-bold tracking-[0.18em] uppercase text-[#1E6BB8]">
+                    Recurso exclusivo do Plano Completo
+                  </p>
+                  <h2 className="font-display text-3xl md:text-4xl text-[#0B3A6E]">
+                    Desbloqueie o CRM de Leads
+                  </h2>
+                  <p className="text-sm text-[#64748B] leading-relaxed max-w-lg mx-auto">
+                    Seu plano atual é <strong>Só Site (R$ 59,90/mês)</strong>. Faça upgrade para o{' '}
+                    <strong>Site + CRM (R$ 99,90/mês)</strong> ou aproveite o{' '}
+                    <strong>Plano Anual Completo (12 meses por R$ 999,00)</strong> para gerenciar leads em funil, anotações e CSV.
+                  </p>
+                </div>
+                <Link
+                  to="/planos?plano=site_crm_annual&meses=12"
+                  className="inline-flex items-center gap-2 px-7 py-3.5 rounded-full bg-[#0B3A6E] hover:bg-[#0A4A8A] text-white text-sm font-semibold transition-colors"
+                >
+                  <Sparkles className="w-4 h-4 text-[#93C5FD]" />
+                  Ver upgrade Site + CRM ou Anual
+                </Link>
+              </div>
+            )}
+
+            {tab === 'leads' && crmUnlocked && (
               <div className="space-y-5">
                 <div className="flex items-center justify-between">
-                  <h2 className="font-display text-3xl text-[#0B3A6E]">Leads recebidos</h2>
+                  <h2 className="font-display text-3xl text-[#0B3A6E]">Leads recebidos (CRM)</h2>
                   {leads.length > 0 && (
                     <button
                       type="button"
@@ -1147,19 +1385,124 @@ export function BrokerPanelPage() {
                   <textarea rows={4} value={sBio} onChange={(e) => setSBio(e.target.value)} className="w-full p-3 border border-[#E2E8F0] text-sm" />
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {/* VISUAL BRANDING & MEDIA UPLOADS (Vercel Blob) */}
+                <div className="pt-4 border-t border-[#E2E8F0] space-y-5">
                   <div>
-                    <label className="block text-xs font-medium mb-1">Foto de perfil (URL HTTPS)</label>
-                    <input type="url" value={sAvatar} onChange={(e) => setSAvatar(e.target.value)} className="w-full h-10 px-3 border border-[#E2E8F0] text-xs" />
+                    <p className="text-[11px] tracking-[0.16em] uppercase text-[#1E6BB8] font-semibold">Identidade Visual & Mídia</p>
+                    <p className="text-xs text-[#64748B] mt-1">
+                      Envie sua foto profissional, sua logo marca (usada no cabeçalho e como marca d’água nas fotos dos imóveis) e mídia de capa. Os imóveis publicados passam automaticamente no hero com transição cinematográfica.
+                    </p>
                   </div>
-                  <div>
-                    <label className="block text-xs font-medium mb-1">Foto de capa do site individual (URL HTTPS)</label>
-                    <input type="url" value={sHero} onChange={(e) => setSHero(e.target.value)} className="w-full h-10 px-3 border border-[#E2E8F0] text-xs" />
+
+                  {settingsUploadPct !== null && (
+                    <div className="space-y-1 bg-[#F7F9FC] border border-[#D6E6F5] rounded-xl p-3">
+                      <div className="h-1.5 bg-[#E8F1FA] rounded-full overflow-hidden">
+                        <div className="h-full bg-[#0B3A6E] transition-[width]" style={{ width: `${settingsUploadPct}%` }} />
+                      </div>
+                      <p className="text-xs text-[#0B3A6E] font-medium tabular-nums">
+                        Enviando {settingsUploadLabel}: {settingsUploadPct}%
+                      </p>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                    {/* Broker Portrait */}
+                    <div className="p-4 bg-[#F7F9FC] border border-[#D6E6F5] rounded-2xl space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="text-xs font-semibold text-[#0B3A6E]">Foto do corretor (Retrato)</label>
+                        {sAvatar && (
+                          <button type="button" onClick={() => setSAvatar('')} className="text-[11px] text-red-700 hover:underline cursor-pointer">
+                            Remover
+                          </button>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <div className="w-16 h-16 rounded-2xl bg-white border border-[#D6E6F5] overflow-hidden flex items-center justify-center shrink-0">
+                          {sAvatar ? (
+                            <img src={sAvatar} alt="Foto do corretor" className="w-full h-full object-cover object-top" />
+                          ) : (
+                            <Upload className="w-5 h-5 text-[#94A3B8]" />
+                          )}
+                        </div>
+                        <label className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-white border border-dashed border-[#1E6BB8] hover:bg-[#E8F1FA] text-xs font-semibold text-[#0B3A6E] rounded-full cursor-pointer">
+                          <Upload className="w-3.5 h-3.5" />
+                          Subir minha foto
+                          <input type="file" accept="image/*" onChange={(e) => void handleSettingsMediaUpload('avatar', e)} className="sr-only" />
+                        </label>
+                      </div>
+                      <input type="url" value={sAvatar} onChange={(e) => setSAvatar(e.target.value)} placeholder="Ou cole a URL HTTPS da sua foto" className="w-full h-9 px-3 bg-white border border-[#E2E8F0] text-xs" />
+                    </div>
+
+                    {/* Broker Logo / Watermark */}
+                    <div className="p-4 bg-[#F7F9FC] border border-[#D6E6F5] rounded-2xl space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="text-xs font-semibold text-[#0B3A6E]">Logo marca (Site e Marca d’Água)</label>
+                        {sLogo && (
+                          <button type="button" onClick={() => setSLogo('')} className="text-[11px] text-red-700 hover:underline cursor-pointer">
+                            Remover
+                          </button>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <div className="w-16 h-16 rounded-2xl sa-checkerboard border border-[#D6E6F5] overflow-hidden flex items-center justify-center p-1.5 shrink-0">
+                          {sLogo ? (
+                            <img src={sLogo} alt="Logo" className="max-w-full max-h-full object-contain" />
+                          ) : (
+                            <Upload className="w-5 h-5 text-[#94A3B8]" />
+                          )}
+                        </div>
+                        <div className="flex-1 space-y-1.5">
+                          <label className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 bg-white border border-dashed border-[#1E6BB8] hover:bg-[#E8F1FA] text-xs font-semibold text-[#0B3A6E] rounded-full cursor-pointer">
+                            <Upload className="w-3.5 h-3.5" />
+                            Subir logo PNG/WebP
+                            <input type="file" accept="image/png,image/webp,image/svg+xml" onChange={(e) => void handleSettingsMediaUpload('logo', e)} className="sr-only" />
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSLogo('/sa-imoveis-logo.svg');
+                              showToast('Logo transparente SA Imóveis definida como sua marca.', 'info');
+                            }}
+                            className="w-full text-[11px] font-semibold text-[#1E6BB8] hover:underline cursor-pointer"
+                          >
+                            Usar logo SA Imóveis
+                          </button>
+                        </div>
+                      </div>
+                      <input type="url" value={sLogo} onChange={(e) => setSLogo(e.target.value)} placeholder="Ou cole a URL HTTPS da logo transparente" className="w-full h-9 px-3 bg-white border border-[#E2E8F0] text-xs" />
+                    </div>
+
+                    {/* Hero Cover Fallback */}
+                    <div className="p-4 bg-[#F7F9FC] border border-[#D6E6F5] rounded-2xl space-y-3">
+                      <label className="block text-xs font-semibold text-[#0B3A6E]">Foto de capa alternativa (Hero)</label>
+                      <label className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-white border border-dashed border-[#1E6BB8] hover:bg-[#E8F1FA] text-xs font-semibold text-[#0B3A6E] rounded-full cursor-pointer">
+                        <Upload className="w-3.5 h-3.5" />
+                        Subir foto de capa
+                        <input type="file" accept="image/*" onChange={(e) => void handleSettingsMediaUpload('hero', e)} className="sr-only" />
+                      </label>
+                      {sHero && <img src={sHero} alt="Capa hero" className="w-full h-24 object-cover rounded-xl border border-[#D6E6F5]" />}
+                      <input type="url" value={sHero} onChange={(e) => setSHero(e.target.value)} placeholder="URL HTTPS da foto de capa" className="w-full h-9 px-3 bg-white border border-[#E2E8F0] text-xs" />
+                    </div>
+
+                    {/* Hero Video */}
+                    <div className="p-4 bg-[#F7F9FC] border border-[#D6E6F5] rounded-2xl space-y-3">
+                      <label className="block text-xs font-semibold text-[#0B3A6E]">Vídeo de entrada (até 500 MB)</label>
+                      <label className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-white border border-dashed border-[#1E6BB8] hover:bg-[#E8F1FA] text-xs font-semibold text-[#0B3A6E] rounded-full cursor-pointer">
+                        <Upload className="w-3.5 h-3.5" />
+                        Subir vídeo MP4 / WebM
+                        <input type="file" accept="video/*" onChange={(e) => void handleSettingsMediaUpload('heroVideo', e)} className="sr-only" />
+                      </label>
+                      {sHeroVideo && (
+                        <p className="text-[11px] text-[#0B3A6E] truncate bg-white px-2.5 py-1.5 rounded-lg border border-[#D6E6F5]">
+                          Vídeo definido: {sHeroVideo}
+                        </p>
+                      )}
+                      <input type="url" value={sHeroVideo} onChange={(e) => setSHeroVideo(e.target.value)} placeholder="URL HTTPS do vídeo" className="w-full h-9 px-3 bg-white border border-[#E2E8F0] text-xs" />
+                    </div>
                   </div>
-                  <div>
-                    <label className="block text-xs font-medium mb-1">Vídeo de entrada (URL HTTPS opcional)</label>
-                    <input type="url" value={sHeroVideo} onChange={(e) => setSHeroVideo(e.target.value)} className="w-full h-10 px-3 border border-[#E2E8F0] text-xs" />
-                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                   <div>
                     <label className="block text-xs font-medium mb-1">Instagram</label>
                     <input type="text" value={sIg} onChange={(e) => setSIg(e.target.value)} placeholder="@seuusuario" className="w-full h-10 px-3 border border-[#E2E8F0] text-xs" />

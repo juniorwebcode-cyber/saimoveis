@@ -1,9 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowRight, Eye, EyeOff, KeyRound, Mail, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { createBrokerProfile, isSlugAvailable } from '../lib/repository';
-import { EDITORIAL_ASSETS, getAuthErrorMessagePT, slugify } from '../lib/utils';
+import { EDITORIAL_ASSETS, getAuthErrorMessagePT, isBrokerPanelUnlocked, slugify } from '../lib/utils';
+import { ADMIN_BOOTSTRAP_EMAIL } from '../types/domain';
 import { updatePageSEO } from '../lib/seo';
 import { useToast } from '../components/Toast';
 
@@ -25,9 +26,23 @@ export function LoginPage() {
     signOut,
   } = useAuth();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { showToast } = useToast();
 
-  const [mode, setMode] = useState<AuthMode>('login');
+  const initialMode: AuthMode = searchParams.get('modo') === 'cadastro' ? 'register' : 'login';
+  const paramPlan = searchParams.get('plano');
+  const paramMonths = searchParams.get('meses');
+  const planRedirectQs = (() => {
+    const qs = new URLSearchParams();
+    if (paramPlan === 'site_only' || paramPlan === 'site_crm' || paramPlan === 'site_crm_annual') {
+      qs.set('plano', paramPlan);
+    }
+    if (paramMonths) qs.set('meses', paramMonths);
+    const str = qs.toString();
+    return str ? `?${str}` : '';
+  })();
+
+  const [mode, setMode] = useState<AuthMode>(initialMode);
   const [authName, setAuthName] = useState('');
   const [authEmail, setAuthEmail] = useState('');
   const [authPassword, setAuthPassword] = useState('');
@@ -64,10 +79,21 @@ export function LoginPage() {
   }, [user, name, authName]);
 
   useEffect(() => {
-    if (authReady && brokerLoaded && user && broker) {
-      navigate('/painel', { replace: true });
+    if (!authReady || !brokerLoaded || !user) return;
+    const isBootstrapAdminEmail =
+      user.email?.toLowerCase() === ADMIN_BOOTSTRAP_EMAIL.toLowerCase();
+    if (isAdmin || (isBootstrapAdminEmail && !broker)) {
+      navigate('/admin', { replace: true });
+      return;
     }
-  }, [authReady, brokerLoaded, user, broker, navigate]);
+    if (broker) {
+      if (isBrokerPanelUnlocked(broker)) {
+        navigate('/painel', { replace: true });
+      } else {
+        navigate(`/planos${planRedirectQs}`, { replace: true });
+      }
+    }
+  }, [authReady, brokerLoaded, user, broker, isAdmin, navigate, planRedirectQs]);
 
   const handleEmailAuth = async (e: FormEvent) => {
     e.preventDefault();
@@ -129,7 +155,6 @@ export function LoginPage() {
         setSaving(false);
         return;
       }
-      const initialStatus = platformConfig.registrationMode === 'manual' ? 'pending' : 'active';
       await createBrokerProfile(user.uid, {
         name,
         slug: cleanSlug,
@@ -140,16 +165,11 @@ export function LoginPage() {
         whatsapp,
         whatsappConfirmed,
         bio,
-        initialStatus,
+        initialStatus: 'pending',
       });
       await refreshBroker();
-      showToast(
-        initialStatus === 'active'
-          ? 'Perfil ativado! Seu site individual já está online.'
-          : 'Cadastro enviado! Aguardando aprovação do Super-Admin.',
-        'success'
-      );
-      navigate('/painel');
+      showToast('Cadastro criado! Agora escolha seu plano para liberar seu painel.', 'success');
+      navigate(`/planos${planRedirectQs}`);
     } catch (err) {
       setError(getAuthErrorMessagePT(err));
     } finally {
@@ -426,7 +446,7 @@ export function LoginPage() {
                 {error && <p className="text-xs text-red-700 bg-red-50 border border-red-200 px-3 py-2 rounded-xl">{error}</p>}
 
                 <button type="submit" disabled={saving} className="w-full h-12 inline-flex items-center justify-center gap-2 bg-[#0B3A6E] hover:bg-[#0A4A8A] disabled:opacity-60 text-white text-sm font-semibold rounded-full cursor-pointer">
-                  {saving ? 'Criando painel...' : 'Ativar meu painel e site individual'}
+                  {saving ? 'Criando cadastro...' : 'Continuar e escolher meu plano'}
                   <ArrowRight className="w-4 h-4" />
                 </button>
               </form>
