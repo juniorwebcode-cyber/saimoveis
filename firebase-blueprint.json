@@ -1,203 +1,295 @@
 {
   "entities": {
-    "UserProfile": {
-      "title": "UserProfile",
-      "description": "Perfil privado do corretor autenticado no SARMENTO IMÓVEIS.",
+    "PlatformConfig": {
+      "title": "PlatformConfig",
+      "description": "Configurações institucionais globais da plataforma SA Imóveis",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "name": { "type": "string", "maxLength": 120 },
-        "email": { "type": "string", "format": "email", "maxLength": 180 },
+        "platformName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "shortName": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "tagline": { "type": "string", "maxLength": 220 },
+        "heroTitle": { "type": "string", "maxLength": 140 },
+        "heroItalicWord": { "type": "string", "maxLength": 40 },
+        "heroSubtitle": { "type": "string", "maxLength": 320 },
+        "ctaPrimaryLabel": { "type": "string", "maxLength": 60 },
+        "ctaSecondaryLabel": { "type": "string", "maxLength": 60 },
+        "baseDomain": { "type": "string", "maxLength": 120 },
+        "creci": { "type": "string", "maxLength": 60 },
+        "cnpj": { "type": "string", "maxLength": 30 },
+        "address": { "type": "string", "maxLength": 220 },
         "phone": { "type": "string", "maxLength": 40 },
-        "photoURL": { "type": "string", "maxLength": 500 },
+        "whatsapp": { "type": "string", "maxLength": 30 },
+        "whatsappConfirmed": { "type": "boolean" },
+        "email": { "type": "string", "maxLength": 120 },
+        "instagram": { "type": "string", "maxLength": 120 },
+        "logoUrl": { "type": "string", "maxLength": 1000 },
+        "registrationMode": { "type": "string", "enum": ["open", "manual"] },
+        "seoTitle": { "type": "string", "maxLength": 120 },
+        "seoDescription": { "type": "string", "maxLength": 260 },
+        "gaMeasurementId": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["platformName", "shortName", "registrationMode", "whatsappConfirmed"]
+    },
+    "BrokerPrivate": {
+      "title": "BrokerPrivate",
+      "description": "Dados privados e PII do corretor (tenant), isolados ao proprietário e super-admin",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "slug": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-z0-9\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "whatsapp": { "type": "string", "maxLength": 32 },
+        "whatsappConfirmed": { "type": "boolean" },
+        "creci": { "type": "string", "maxLength": 50 },
+        "city": { "type": "string", "maxLength": 80 },
+        "neighborhoods": { "type": "string", "maxLength": 240 },
+        "bio": { "type": "string", "maxLength": 1600 },
+        "signature": { "type": "string", "maxLength": 160 },
+        "avatarUrl": { "type": "string", "maxLength": 1000 },
+        "logoUrl": { "type": "string", "maxLength": 1000 },
+        "heroUrl": { "type": "string", "maxLength": 1000 },
+        "heroVideoUrl": { "type": "string", "maxLength": 1000 },
+        "instagram": { "type": "string", "maxLength": 120 },
+        "website": { "type": "string", "maxLength": 200 },
+        "watermarkEnabled": { "type": "boolean" },
+        "watermarkPosition": { "type": "string", "enum": ["bottom-right", "bottom-left", "top-right", "top-left", "center"] },
+        "watermarkOpacity": { "type": "number" },
+        "watermarkScale": { "type": "number" },
+        "watermarkMargin": { "type": "number" },
+        "watermarkShadow": { "type": "boolean" },
+        "gaMeasurementId": { "type": "string", "maxLength": 40 },
+        "status": { "type": "string", "enum": ["pending", "active", "suspended", "rejected"] },
+        "role": { "type": "string", "enum": ["broker"] },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "name", "email", "phone", "photoURL", "createdAt", "updatedAt"]
+      "required": ["ownerUid", "slug", "name", "email", "status", "role", "whatsappConfirmed", "watermarkEnabled", "createdAt", "updatedAt"]
     },
-    "UserSettings": {
-      "title": "UserSettings",
-      "description": "Preferências do corretor e personalização visual do workspace.",
+    "BrokerPublic": {
+      "title": "BrokerPublic",
+      "description": "Perfil público exibido no diretório da SA Imóveis e no site individual /corretor/[slug]",
       "type": "object",
       "properties": {
-        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "theme": { "type": "string", "enum": ["light", "dark"] },
-        "accentColor": { "type": "string", "maxLength": 20, "pattern": "^#[0-9a-fA-F]{6}$" },
-        "brokerTitle": { "type": "string", "maxLength": 100 },
-        "defaultFollowUpDays": { "type": "number" },
-        "overdueAlerts": { "type": "boolean" },
-        "updatedAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["userId", "theme", "accentColor", "brokerTitle", "defaultFollowUpDays", "overdueAlerts", "updatedAt"]
-    },
-    "PipelineStage": {
-      "title": "PipelineStage",
-      "description": "Etapa personalizável do funil Kanban pertencente a um corretor.",
-      "type": "object",
-      "properties": {
-        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "key": { "type": "string", "maxLength": 64, "pattern": "^[A-Z0-9_]+$" },
-        "name": { "type": "string", "maxLength": 60 },
-        "color": { "type": "string", "maxLength": 20, "pattern": "^#[0-9a-fA-F]{6}$" },
-        "position": { "type": "number" },
+        "brokerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "slug": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-z0-9\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "creci": { "type": "string", "maxLength": 50 },
+        "city": { "type": "string", "maxLength": 80 },
+        "neighborhoods": { "type": "string", "maxLength": 240 },
+        "bio": { "type": "string", "maxLength": 1600 },
+        "signature": { "type": "string", "maxLength": 160 },
+        "avatarUrl": { "type": "string", "maxLength": 1000 },
+        "logoUrl": { "type": "string", "maxLength": 1000 },
+        "heroUrl": { "type": "string", "maxLength": 1000 },
+        "heroVideoUrl": { "type": "string", "maxLength": 1000 },
+        "instagram": { "type": "string", "maxLength": 120 },
+        "website": { "type": "string", "maxLength": 200 },
+        "confirmedWhatsapp": { "type": "string", "maxLength": 32 },
+        "publicPhone": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "enum": ["pending", "active", "suspended", "rejected"] },
+        "publishedCount": { "type": "number" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "userId", "key", "name", "color", "position", "createdAt", "updatedAt"]
+      "required": ["brokerId", "ownerUid", "slug", "name", "status", "publishedCount", "createdAt", "updatedAt"]
+    },
+    "SlugReservation": {
+      "title": "SlugReservation",
+      "description": "Reserva única de slug para o site individual do corretor",
+      "type": "object",
+      "properties": {
+        "slug": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-z0-9\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["slug", "ownerUid", "createdAt"]
+    },
+    "Property": {
+      "title": "Property",
+      "description": "Imóvel pertencente a um corretor (tenant) com visibilidade controlada",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "brokerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "brokerName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "brokerSlug": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-z0-9\\-]+$" },
+        "brokerCreci": { "type": "string", "maxLength": 50 },
+        "brokerAvatarUrl": { "type": "string", "maxLength": 1000 },
+        "brokerConfirmedWhatsapp": { "type": "string", "maxLength": 32 },
+        "brokerPhone": { "type": "string", "maxLength": 32 },
+        "slug": { "type": "string", "minLength": 2, "maxLength": 120, "pattern": "^[a-z0-9\\-]+$" },
+        "code": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "title": { "type": "string", "minLength": 3, "maxLength": 140 },
+        "purpose": { "type": "string", "enum": ["venda", "aluguel"] },
+        "type": { "type": "string", "maxLength": 60 },
+        "price": { "type": "number" },
+        "priceOnRequest": { "type": "boolean" },
+        "condoFee": { "type": "number" },
+        "iptu": { "type": "number" },
+        "city": { "type": "string", "maxLength": 80 },
+        "neighborhood": { "type": "string", "maxLength": 80 },
+        "addressNote": { "type": "string", "maxLength": 180 },
+        "areaTotal": { "type": "number" },
+        "areaPrivate": { "type": "number" },
+        "bedrooms": { "type": "number" },
+        "suites": { "type": "number" },
+        "bathrooms": { "type": "number" },
+        "parkingSpots": { "type": "number" },
+        "description": { "type": "string", "maxLength": 4000 },
+        "features": { "type": "array" },
+        "coverUrl": { "type": "string", "maxLength": 1000 },
+        "coverOriginalUrl": { "type": "string", "maxLength": 1000 },
+        "galleryUrls": { "type": "array" },
+        "videoUrl": { "type": "string", "maxLength": 1000 },
+        "videoDuration": { "type": "string", "maxLength": 24 },
+        "virtualTourUrl": { "type": "string", "maxLength": 1000 },
+        "watermarkEnabled": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["draft", "published", "hidden"] },
+        "featured": { "type": "boolean" },
+        "sortOrder": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "brokerId", "brokerName", "brokerSlug", "slug", "code", "title", "purpose", "type", "city", "neighborhood", "status", "featured", "priceOnRequest", "watermarkEnabled", "createdAt", "updatedAt"]
+    },
+    "Development": {
+      "title": "Development",
+      "description": "Empreendimento cadastrado por um corretor",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "brokerSlug": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-z0-9\\-]+$" },
+        "brokerName": { "type": "string", "maxLength": 100 },
+        "slug": { "type": "string", "minLength": 2, "maxLength": 120, "pattern": "^[a-z0-9\\-]+$" },
+        "title": { "type": "string", "minLength": 3, "maxLength": 140 },
+        "workStatus": { "type": "string", "enum": ["lancamento", "em_obras", "pronto"] },
+        "city": { "type": "string", "maxLength": 80 },
+        "neighborhood": { "type": "string", "maxLength": 80 },
+        "typologies": { "type": "string", "maxLength": 240 },
+        "description": { "type": "string", "maxLength": 3000 },
+        "coverUrl": { "type": "string", "maxLength": 1000 },
+        "videoUrl": { "type": "string", "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["draft", "published", "hidden"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "brokerSlug", "slug", "title", "workStatus", "city", "status", "createdAt", "updatedAt"]
+    },
+    "LandingPage": {
+      "title": "LandingPage",
+      "description": "Landing page /oferta/[slug] derivada de um imóvel ou empreendimento do corretor",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "brokerSlug": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-z0-9\\-]+$" },
+        "brokerName": { "type": "string", "maxLength": 100 },
+        "slug": { "type": "string", "minLength": 2, "maxLength": 120, "pattern": "^[a-z0-9\\-]+$" },
+        "headline": { "type": "string", "minLength": 3, "maxLength": 140 },
+        "subheadline": { "type": "string", "maxLength": 300 },
+        "propertyId": { "type": "string", "maxLength": 128 },
+        "ctaText": { "type": "string", "maxLength": 60 },
+        "coverUrl": { "type": "string", "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["draft", "published", "hidden"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "brokerSlug", "slug", "headline", "status", "createdAt", "updatedAt"]
     },
     "Lead": {
       "title": "Lead",
-      "description": "Lead ou cliente imobiliário sob gestão exclusiva de um corretor.",
+      "description": "Contato / lead direcionado ao corretor responsável ou à plataforma SA Imóveis",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "name": { "type": "string", "maxLength": 140 },
+        "brokerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "propertyId": { "type": "string", "maxLength": 128 },
+        "propertyTitle": { "type": "string", "maxLength": 140 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 120 },
         "phone": { "type": "string", "maxLength": 40 },
-        "whatsapp": { "type": "string", "maxLength": 40 },
-        "email": { "type": "string", "maxLength": 180 },
-        "city": { "type": "string", "maxLength": 100 },
-        "neighborhood": { "type": "string", "maxLength": 100 },
-        "propertyType": { "type": "string", "enum": ["Casa", "Apartamento", "Terreno", "Imóvel comercial", "Empreendimento"] },
-        "purpose": { "type": "string", "enum": ["Compra", "Aluguel", "Investimento"] },
-        "desiredRegion": { "type": "string", "maxLength": 160 },
-        "minPrice": { "type": "number" },
-        "maxPrice": { "type": "number" },
-        "bedrooms": { "type": "number" },
-        "parkingSpaces": { "type": "number" },
-        "features": { "type": "string", "maxLength": 500 },
-        "temperature": { "type": "string", "enum": ["Quente", "Morno", "Frio"] },
-        "source": { "type": "string", "enum": ["Instagram", "Facebook", "Google", "Site", "Indicação", "Portal imobiliário", "Tráfego pago", "Outros"] },
-        "stage": { "type": "string", "maxLength": 64, "pattern": "^[A-Z0-9_]+$" },
-        "assignedTo": { "type": "string", "maxLength": 120 },
-        "notes": { "type": "string", "maxLength": 3000 },
-        "nextFollowUpAt": { "type": "string", "maxLength": 40 },
-        "lastContactAt": { "type": "string", "maxLength": 40 },
+        "message": { "type": "string", "maxLength": 1500 },
+        "source": { "type": "string", "enum": ["property", "broker_site", "platform", "landing_page"] },
+        "lgpdConsent": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["new", "contacted", "qualified", "archived"] },
+        "notes": { "type": "string", "maxLength": 1000 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": [
-        "id",
-        "userId",
-        "name",
-        "phone",
-        "whatsapp",
-        "email",
-        "city",
-        "neighborhood",
-        "propertyType",
-        "purpose",
-        "desiredRegion",
-        "minPrice",
-        "maxPrice",
-        "bedrooms",
-        "parkingSpaces",
-        "features",
-        "temperature",
-        "source",
-        "stage",
-        "assignedTo",
-        "notes",
-        "nextFollowUpAt",
-        "lastContactAt",
-        "createdAt",
-        "updatedAt"
-      ]
+      "required": ["brokerId", "name", "email", "message", "source", "lgpdConsent", "status", "createdAt", "updatedAt"]
     },
-    "Task": {
-      "title": "Task",
-      "description": "Tarefa de acompanhamento ou follow-up comercial vinculada ao corretor e opcionalmente a um lead.",
+    "Testimonial": {
+      "title": "Testimonial",
+      "description": "Depoimento real cadastrado exclusivamente pelo Super-Admin",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "leadId": { "type": "string", "maxLength": 128 },
-        "leadName": { "type": "string", "maxLength": 140 },
-        "title": { "type": "string", "maxLength": 160 },
-        "description": { "type": "string", "maxLength": 1500 },
-        "dueDate": { "type": "string", "maxLength": 20 },
-        "dueTime": { "type": "string", "maxLength": 10 },
-        "priority": { "type": "string", "enum": ["Alta", "Média", "Baixa"] },
-        "status": { "type": "string", "enum": ["Pendente", "Em andamento", "Concluída", "Atrasada"] },
-        "completedAt": { "type": "string", "maxLength": 40 },
+        "authorName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "role": { "type": "string", "maxLength": 100 },
+        "quote": { "type": "string", "minLength": 5, "maxLength": 600 },
+        "published": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": [
-        "id",
-        "userId",
-        "leadId",
-        "leadName",
-        "title",
-        "description",
-        "dueDate",
-        "dueTime",
-        "priority",
-        "status",
-        "completedAt",
-        "createdAt",
-        "updatedAt"
-      ]
+      "required": ["authorName", "quote", "published", "createdAt", "updatedAt"]
     },
-    "AdminRecord": {
-      "title": "AdminRecord",
-      "description": "Registro confiável de administradores autorizados do SARMENTO IMÓVEIS.",
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Registro de auditoria sem exposição de segredos",
       "type": "object",
       "properties": {
-        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "email": { "type": "string", "format": "email", "maxLength": 180 },
-        "name": { "type": "string", "maxLength": 120 },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorLabel": { "type": "string", "maxLength": 100 },
+        "action": { "type": "string", "maxLength": 120 },
+        "targetType": { "type": "string", "maxLength": 40 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "summary": { "type": "string", "maxLength": 280 },
         "createdAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["userId", "email", "name", "createdAt"]
-    },
-    "LeadHistory": {
-      "title": "LeadHistory",
-      "description": "Registro cronológico de eventos, contatos e alterações de etapa de um lead.",
-      "type": "object",
-      "properties": {
-        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "leadId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "leadName": { "type": "string", "maxLength": 140 },
-        "action": { "type": "string", "enum": ["CADASTRO", "CONTATO", "ETAPA", "VISITA", "PROPOSTA", "OBSERVACAO", "TAREFA", "EDICAO"] },
-        "description": { "type": "string", "maxLength": 1000 },
-        "previousStage": { "type": "string", "maxLength": 64 },
-        "newStage": { "type": "string", "maxLength": 64 },
-        "createdAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["id", "userId", "leadId", "leadName", "action", "description", "previousStage", "newStage", "createdAt"]
+      "required": ["actorUid", "action", "targetType", "createdAt"]
     }
   },
   "firestore": {
-    "/admins/{userId}": {
-      "schema": { "$ref": "#/entities/AdminRecord" },
-      "description": "Lista confiável de administradores do sistema."
+    "/platformConfig/{configId}": {
+      "schema": { "$ref": "PlatformConfig" },
+      "description": "Configuração institucional da plataforma SA Imóveis (doc: main)"
     },
-    "/users/{userId}": {
-      "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "Dados privados de perfil do corretor autenticado."
+    "/brokers/{brokerId}": {
+      "schema": { "$ref": "BrokerPrivate" },
+      "description": "Dados privados e PII do corretor, isolados por tenant"
     },
-    "/settings/{userId}": {
-      "schema": { "$ref": "#/entities/UserSettings" },
-      "description": "Configurações pessoais, tema e preferências comerciais."
+    "/publicBrokers/{brokerId}": {
+      "schema": { "$ref": "BrokerPublic" },
+      "description": "Vitrine pública do corretor sem exposição de e-mail ou telefone não confirmado"
     },
-    "/pipeline_stages/{stageId}": {
-      "schema": { "$ref": "#/entities/PipelineStage" },
-      "description": "Colunas do funil de vendas configuradas pelo corretor."
+    "/slugIndex/{slug}": {
+      "schema": { "$ref": "SlugReservation" },
+      "description": "Índice de unicidade de slugs de corretores"
+    },
+    "/properties/{propertyId}": {
+      "schema": { "$ref": "Property" },
+      "description": "Imóveis multi-tenant com status draft/published/hidden"
+    },
+    "/developments/{developmentId}": {
+      "schema": { "$ref": "Development" },
+      "description": "Empreendimentos multi-tenant"
+    },
+    "/landingPages/{lpId}": {
+      "schema": { "$ref": "LandingPage" },
+      "description": "Landing pages de oferta /oferta/[slug]"
     },
     "/leads/{leadId}": {
-      "schema": { "$ref": "#/entities/Lead" },
-      "description": "Leads e clientes gerenciados pelo corretor."
+      "schema": { "$ref": "Lead" },
+      "description": "Leads privados direcionados ao corretor ou à plataforma"
     },
-    "/tasks/{taskId}": {
-      "schema": { "$ref": "#/entities/Task" },
-      "description": "Tarefas e acompanhamentos agendados pelo corretor."
+    "/testimonials/{testimonialId}": {
+      "schema": { "$ref": "Testimonial" },
+      "description": "Depoimentos reais gerenciados pelo super-admin"
     },
-    "/lead_history/{historyId}": {
-      "schema": { "$ref": "#/entities/LeadHistory" },
-      "description": "Linha do tempo de movimentações e atividades por lead."
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "AuditLog" },
+      "description": "Logs de auditoria administrativa"
     }
   }
 }

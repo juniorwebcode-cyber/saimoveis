@@ -1,27 +1,25 @@
-# Security Specification — SARMENTO IMÓVEIS CRM
+# SA Imóveis — Especificação de Segurança (Payload-First TDD)
 
-## 1. Data Invariants
+## 1. Invariantes de Dados Multi-Tenant
+1. Um corretor (`brokerId == ownerUid == request.auth.uid`) nunca pode ler, listar, alterar ou excluir registros privados (`brokers/{otherId}`, `leads` onde `brokerId != uid`, ou rascunhos/ocultos de `properties`, `developments`, `landingPages`).
+2. PII (e-mail, telefone privado, WhatsApp não confirmado) existe somente em `brokers/{brokerId}` e `leads/{leadId}`, nunca em `publicBrokers/{brokerId}`.
+3. Um corretor nunca pode auto-atribuir `role: 'admin'`, nem alterar seu próprio `status` para `'active'` quando pendente ou suspenso.
+4. Slugs de corretores são únicos via `slugIndex/{slug}` e só podem ser alterados pelo próprio dono (ou admin).
+5. Leads exigem `lgpdConsent == true` e iniciam obrigatoriamente com `status == 'new'`.
+6. Campos imutáveis (`ownerUid`, `brokerId`, `createdAt`) não podem mudar após criação.
+7. Timestamps (`createdAt`, `updatedAt`) devem coincidir com `request.time`.
+8. Arrays (`features`, `galleryUrls`) possuem teto máximo (`<= 20` e `<= 12`).
 
-1. **Tenant Isolation**: Every document in `users`, `settings`, `pipeline_stages`, `leads`, `tasks`, and `lead_history` belongs strictly to one authenticated broker (`request.auth.uid`). No cross-user reads or writes are permitted.
-2. **Email Verification Gate**: All standard write operations require `request.auth != null && request.auth.token.email_verified == true`.
-3. **Immutable Ownership & Timestamps**: `id`, `userId`, and `createdAt` cannot be modified after creation. `createdAt` and `updatedAt` must equal `request.time`.
-4. **Relational Integrity**: When creating a `lead_history` entry or a `task` linked to a non-empty `leadId`, the referenced document in `/leads/{leadId}` must exist and belong to `request.auth.uid`.
-5. **Strict Schema Enforcement**: Shadow fields are rejected via `hasAll` + `hasOnly` on create and `affectedKeys().hasOnly(...)` on update. All strings enforce `.size()` upper bounds matching `firebase-blueprint.json`.
-6. **ID Poisoning Prevention**: All document IDs are validated with `^[a-zA-Z0-9_\-]+$` and max length 128 on `get`, `create`, `update`, and `delete`.
-7. **PII Isolation**: User email, phone, and lead contact data are never exposed via blanket `isSignedIn()` reads. Every `get` and `list` rule evaluates ownership directly against `resource.data.userId` (or path `userId`).
-8. **Query Enforcement**: `allow list` never delegates filtering to the client; it evaluates `resource.data.userId == request.auth.uid`.
-
-## 2. The "Dirty Dozen" Attack Payloads (All Must Return PERMISSION_DENIED)
-
-1. **Cross-Tenant Lead Read**: User B executes `get(/leads/lead_of_user_a)`.
-2. **Cross-Tenant List Scraping**: User B executes `list(/leads)` without matching `where('userId', '==', uidB)`.
-3. **Identity Spoofing on Create**: User A creates `/leads/x` with `userId: "user_b"`.
-4. **Unverified Email Write**: User A with `email_verified: false` attempts to create a lead.
-5. **Shadow Field Injection**: User A creates `/leads/x` with extra field `isAdmin: true`.
-6. **ID Poisoning**: User A creates `/leads/bad$id%with spaces!`.
-7. **Immortal Timestamp Tampering**: User A creates `/leads/x` with client-forged `createdAt: "2020-01-01"`.
-8. **Ownership Hijack on Update**: User A updates `/leads/x` changing `userId` to `"user_b"`.
-9. **Value Poisoning on Update**: User A updates `/leads/x` setting `notes` to a 5,000-character string (exceeds 3,000).
-10. **Invalid Enum Injection**: User A creates `/leads/x` with `temperature: "SuperHot"`.
-11. **Orphaned History Write**: User A creates `/lead_history/h1` pointing to a non-existent or User B's `leadId`.
-12. **Blanket User Profile Read**: User B attempts `get(/users/user_a)` to read User A's email and phone.
+## 2. Payloads Adversariais ("Dirty Dozen")
+1. **Privilege Escalation**: `brokers/{uid}` create/update com `role: "admin"` ou `status: "active"` em modo manual -> `PERMISSION_DENIED`.
+2. **Cross-Tenant Property Hijack**: Corretor A cria `properties/{id}` com `ownerUid: "corretorB"` -> `PERMISSION_DENIED`.
+3. **Cross-Tenant Lead Snooping**: Corretor A faz `get`/`list` em `leads` com `brokerId: "corretorB"` -> `PERMISSION_DENIED`.
+4. **Shadow Field Injection**: Create em `properties` com campo extra `isVerified: true` -> `PERMISSION_DENIED`.
+5. **Email Spoofing Admin**: Token com email de admin mas `email_verified: false` -> `PERMISSION_DENIED`.
+6. **ID Poisoning**: Document ID com 500 caracteres ou caracteres inválidos (`../../etc`) -> `PERMISSION_DENIED`.
+7. **Missing LGPD Consent**: Create em `leads` com `lgpdConsent: false` -> `PERMISSION_DENIED`.
+8. **Fake Lead Initial Status**: Create em `leads` com `status: "qualified"` -> `PERMISSION_DENIED`.
+9. **Immutable Timestamp Tampering**: Create/update com `createdAt` ou `updatedAt` diferente de `request.time` -> `PERMISSION_DENIED`.
+10. **PII Leak**: Usuário não-dono faz `get` em `brokers/{otherId}` -> `PERMISSION_DENIED`.
+11. **Draft Property Exposure**: Visitante anônimo faz `get` em `properties/{id}` com `status: "draft"` ou `"hidden"` -> `PERMISSION_DENIED`.
+12. **Array Exhaustion**: Create em `properties` com `features` contendo 50 itens ou `galleryUrls` contendo 30 itens -> `PERMISSION_DENIED`.

@@ -1,133 +1,154 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import {
-  browserLocalPersistence,
   createUserWithEmailAndPassword,
   onAuthStateChanged,
-  reload,
   sendEmailVerification,
   sendPasswordResetEmail,
-  setPersistence,
   signInWithEmailAndPassword,
   signInWithPopup,
-  signOut,
+  signOut as fbSignOut,
   updateProfile,
   type User,
 } from 'firebase/auth';
-import { auth, googleProvider } from '../lib/firebase';
+import { doc, getDoc } from 'firebase/firestore';
+import { auth, db, googleProvider } from '../lib/firebase';
+import { getBrokerPrivate, getPlatformConfig } from '../lib/repository';
+import {
+  ADMIN_BOOTSTRAP_EMAIL,
+  DEFAULT_PLATFORM_CONFIG,
+  type BrokerPrivate,
+  type PlatformConfig,
+} from '../types/domain';
 
 interface AuthContextValue {
   user: User | null;
   authReady: boolean;
-  loginWithGoogle: () => Promise<void>;
-  loginWithEmail: (email: string, password: string) => Promise<void>;
-  registerWithEmail: (name: string, email: string, password: string) => Promise<void>;
-  resetPassword: (email: string) => Promise<void>;
-  resendVerificationEmail: () => Promise<void>;
-  refreshUser: () => Promise<boolean>;
-  logout: () => Promise<void>;
+  isAdmin: boolean;
+  broker: BrokerPrivate | null;
+  brokerLoaded: boolean;
+  platformConfig: PlatformConfig;
+  signInWithGoogle: () => Promise<void>;
+  signInWithEmail: (email: string, password: string) => Promise<User>;
+  registerWithEmail: (name: string, email: string, password: string) => Promise<User>;
+  sendPasswordReset: (email: string) => Promise<void>;
+  signOut: () => Promise<void>;
+  refreshBroker: () => Promise<void>;
+  refreshPlatformConfig: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
-export function mapAuthErrorMessage(error: unknown): string {
-  const code =
-    typeof error === 'object' && error && 'code' in error ? String(error.code) : '';
-  switch (code) {
-    case 'auth/popup-closed-by-user':
-      return 'Janela de login fechada antes da conclusão.';
-    case 'auth/popup-blocked':
-      return 'O navegador bloqueou a janela de login. Permita pop-ups para continuar.';
-    case 'auth/invalid-credential':
-    case 'auth/wrong-password':
-    case 'auth/user-not-found':
-      return 'E-mail ou senha inválidos. Verifique os dados e tente novamente.';
-    case 'auth/email-already-in-use':
-      return 'Este e-mail já está cadastrado. Faça login ou recupere sua senha.';
-    case 'auth/weak-password':
-      return 'A senha deve ter pelo menos 6 caracteres.';
-    case 'auth/invalid-email':
-      return 'Informe um endereço de e-mail válido.';
-    case 'auth/too-many-requests':
-      return 'Muitas tentativas seguidas. Aguarde alguns minutos e tente novamente.';
-    case 'auth/operation-not-allowed':
-      return 'O login por e-mail/senha precisa ser ativado no Firebase Console (Authentication → Sign-in method → E-mail/senha). Enquanto isso, acesse com sua conta Google.';
-    case 'auth/unauthorized-domain':
-      return `Este domínio (${window.location.hostname}) precisa ser adicionado em Firebase Console → Authentication → Settings → Authorized domains para liberar o login.`;
-    case 'auth/network-request-failed':
-      return 'Sem conexão com o servidor de autenticação. Verifique sua internet.';
-    default:
-      return error instanceof Error
-        ? error.message
-        : 'Não foi possível concluir a autenticação. Tente novamente.';
-  }
-}
-
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [broker, setBroker] = useState<BrokerPrivate | null>(null);
+  const [brokerLoaded, setBrokerLoaded] = useState(false);
+  const [platformConfig, setPlatformConfig] = useState<PlatformConfig>(DEFAULT_PLATFORM_CONFIG);
 
-  useEffect(() => {
-    void setPersistence(auth, browserLocalPersistence).catch(() => {
-      // Fallback handled automatically by Firebase Auth
-    });
-    const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
-      setUser(firebaseUser);
-      setAuthReady(true);
-    });
-    return unsubscribe;
+  const refreshPlatformConfig = useCallback(async () => {
+    const cfg = await getPlatformConfig();
+    setPlatformConfig(cfg);
   }, []);
 
-  const loginWithGoogle = async () => {
-    await signInWithPopup(auth, googleProvider);
-  };
-
-  const loginWithEmail = async (email: string, password: string) => {
-    await signInWithEmailAndPassword(auth, email.trim(), password);
-  };
-
-  const registerWithEmail = async (name: string, email: string, password: string) => {
-    const credential = await createUserWithEmailAndPassword(auth, email.trim(), password);
-    if (name.trim()) {
-      await updateProfile(credential.user, { displayName: name.trim() });
+  const loadUserContext = useCallback(async (u: User | null) => {
+    if (!u) {
+      setIsAdmin(false);
+      setBroker(null);
+      setBrokerLoaded(true);
+      return;
     }
-    await sendEmailVerification(credential.user).catch(() => {
-      // User can trigger resend from the verification banner
+    try {
+      const emailAdmin =
+        u.emailVerified && u.email?.toLowerCase() === ADMIN_BOOTSTRAP_EMAIL.toLowerCase();
+      let dbAdmin = false;
+      if (!emailAdmin) {
+        try {
+          const snap = await getDoc(doc(db, 'admins', u.uid));
+          dbAdmin = snap.exists();
+        } catch {
+          dbAdmin = false;
+        }
+      }
+      setIsAdmin(Boolean(emailAdmin || dbAdmin));
+
+      try {
+        const b = await getBrokerPrivate(u.uid);
+        setBroker(b);
+      } catch {
+        setBroker(null);
+      }
+    } finally {
+      setBrokerLoaded(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshPlatformConfig();
+  }, [refreshPlatformConfig]);
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (u) => {
+      setUser(u);
+      setBrokerLoaded(false);
+      await loadUserContext(u);
+      setAuthReady(true);
     });
-  };
+    return unsub;
+  }, [loadUserContext]);
 
-  const resetPassword = async (email: string) => {
+  const signInWithGoogle = useCallback(async () => {
+    await signInWithPopup(auth, googleProvider);
+  }, []);
+
+  const signInWithEmail = useCallback(async (email: string, password: string) => {
+    const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+    return cred.user;
+  }, []);
+
+  const registerWithEmail = useCallback(async (name: string, email: string, password: string) => {
+    const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+    if (name.trim()) {
+      await updateProfile(cred.user, { displayName: name.trim() });
+    }
+    try {
+      await sendEmailVerification(cred.user);
+    } catch {
+      // non-fatal if verification email rate-limited or disabled
+    }
+    return cred.user;
+  }, []);
+
+  const sendPasswordReset = useCallback(async (email: string) => {
     await sendPasswordResetEmail(auth, email.trim());
-  };
+  }, []);
 
-  const resendVerificationEmail = async () => {
-    if (!auth.currentUser) return;
-    await sendEmailVerification(auth.currentUser);
-  };
+  const signOut = useCallback(async () => {
+    await fbSignOut(auth);
+  }, []);
 
-  const refreshUser = async (): Promise<boolean> => {
-    if (!auth.currentUser) return false;
-    await reload(auth.currentUser);
-    await auth.currentUser.getIdToken(true);
-    setUser(auth.currentUser ? ({ ...auth.currentUser } as User) : null);
-    return Boolean(auth.currentUser?.emailVerified);
-  };
-
-  const logout = async () => {
-    await signOut(auth);
-  };
+  const refreshBroker = useCallback(async () => {
+    if (!user) return;
+    const b = await getBrokerPrivate(user.uid);
+    setBroker(b);
+  }, [user]);
 
   return (
     <AuthContext.Provider
       value={{
         user,
         authReady,
-        loginWithGoogle,
-        loginWithEmail,
+        isAdmin,
+        broker,
+        brokerLoaded,
+        platformConfig,
+        signInWithGoogle,
+        signInWithEmail,
         registerWithEmail,
-        resetPassword,
-        resendVerificationEmail,
-        refreshUser,
-        logout,
+        sendPasswordReset,
+        signOut,
+        refreshBroker,
+        refreshPlatformConfig,
       }}
     >
       {children}
@@ -137,8 +158,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
 export function useAuth() {
   const ctx = useContext(AuthContext);
-  if (!ctx) {
-    throw new Error('useAuth must be used within AuthProvider');
-  }
+  if (!ctx) throw new Error('useAuth must be used inside AuthProvider');
   return ctx;
 }

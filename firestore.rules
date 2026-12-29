@@ -1,21 +1,37 @@
 rules_version = '2';
-
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Global safety net — default deny all paths
+    // Global safety net — default deny
     match /{document=**} {
       allow read, write: if false;
     }
 
-    // -------------------------------------------------------------------------
-    // Hardened Global Helpers
-    // -------------------------------------------------------------------------
+    // ---------------------------------------------------------
+    // Global hardened helpers
+    // ---------------------------------------------------------
     function isValidId(id) {
-      return id is string
-        && id.size() >= 1
-        && id.size() <= 128
-        && id.matches('^[a-zA-Z0-9_\\-]+$');
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidSlug(s) {
+      return s is string && s.size() >= 2 && s.size() <= 120 && s.matches('^[a-z0-9\\-]+$');
+    }
+
+    function isValidBrokerSlug(s) {
+      return s is string && s.size() >= 2 && s.size() <= 64 && s.matches('^[a-z0-9\\-]+$');
+    }
+
+    function isOptString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptNumber(data, field) {
+      return !(field in data) || data[field] is number;
+    }
+
+    function isOptBool(data, field) {
+      return !(field in data) || data[field] is bool;
     }
 
     function incoming() {
@@ -34,375 +50,628 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
-    function isOwner(userId) {
-      return isSignedIn() && request.auth.uid == userId;
-    }
-
     function isAdmin() {
       return isVerified() && (
-        request.auth.token.email == 'suportelucassarmento@gmail.com'
-        || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        request.auth.token.email == 'nonhu2490@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }
 
-    function isHexColor(val) {
-      return val is string && val.size() <= 20 && val.matches('^#[0-9a-fA-F]{6}$');
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
     }
 
-    function isStageKey(val) {
-      return val is string && val.size() >= 1 && val.size() <= 64 && val.matches('^[A-Z0-9_]+$');
+    function registrationIsOpen() {
+      return !exists(/databases/$(database)/documents/platformConfig/main) ||
+        get(/databases/$(database)/documents/platformConfig/main).data.registrationMode == 'open';
     }
 
-    function isLeadOwner(leadId) {
-      return isValidId(leadId)
-        && exists(/databases/$(database)/documents/leads/$(leadId))
-        && get(/databases/$(database)/documents/leads/$(leadId)).data.userId == request.auth.uid;
+    // ---------------------------------------------------------
+    // Validation Blueprints
+    // ---------------------------------------------------------
+    function isValidPlatformConfig(data) {
+      return data.keys().hasAll(['platformName', 'shortName', 'registrationMode', 'whatsappConfirmed']) &&
+        data.keys().hasOnly([
+          'platformName', 'shortName', 'tagline', 'heroTitle', 'heroItalicWord', 'heroSubtitle',
+          'ctaPrimaryLabel', 'ctaSecondaryLabel', 'baseDomain', 'creci', 'cnpj', 'address',
+          'phone', 'whatsapp', 'whatsappConfirmed', 'email', 'instagram', 'logoUrl',
+          'registrationMode', 'seoTitle', 'seoDescription', 'gaMeasurementId', 'updatedAt'
+        ]) &&
+        data.platformName is string && data.platformName.size() >= 2 && data.platformName.size() <= 80 &&
+        data.shortName is string && data.shortName.size() >= 2 && data.shortName.size() <= 40 &&
+        isOptString(data, 'tagline', 220) &&
+        isOptString(data, 'heroTitle', 140) &&
+        isOptString(data, 'heroItalicWord', 40) &&
+        isOptString(data, 'heroSubtitle', 320) &&
+        isOptString(data, 'ctaPrimaryLabel', 60) &&
+        isOptString(data, 'ctaSecondaryLabel', 60) &&
+        isOptString(data, 'baseDomain', 120) &&
+        isOptString(data, 'creci', 60) &&
+        isOptString(data, 'cnpj', 30) &&
+        isOptString(data, 'address', 220) &&
+        isOptString(data, 'phone', 40) &&
+        isOptString(data, 'whatsapp', 30) &&
+        data.whatsappConfirmed is bool &&
+        isOptString(data, 'email', 120) &&
+        isOptString(data, 'instagram', 120) &&
+        isOptString(data, 'logoUrl', 1000) &&
+        data.registrationMode in ['open', 'manual'] &&
+        isOptString(data, 'seoTitle', 120) &&
+        isOptString(data, 'seoDescription', 260) &&
+        isOptString(data, 'gaMeasurementId', 40) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
     }
 
-    // -------------------------------------------------------------------------
-    // Validation Blueprints (called on both create and update)
-    // -------------------------------------------------------------------------
-    function isValidAdminRecord(data, userId) {
-      return data.keys().hasAll(['userId', 'email', 'name', 'createdAt'])
-        && data.keys().hasOnly(['userId', 'email', 'name', 'createdAt'])
-        && isValidId(data.userId)
-        && data.userId == userId
-        && data.email is string && data.email.size() >= 3 && data.email.size() <= 180
-        && data.name is string && data.name.size() <= 120
-        && data.createdAt is timestamp;
-    }
-
-    function isValidUserProfile(data, userId) {
-      return data.keys().hasAll(['id', 'name', 'email', 'phone', 'photoURL', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'name', 'email', 'phone', 'photoURL', 'createdAt', 'updatedAt'])
-        && isValidId(data.id)
-        && data.id == userId
-        && data.name is string && data.name.size() <= 120
-        && data.email is string && data.email.size() <= 180
-        && data.phone is string && data.phone.size() <= 40
-        && data.photoURL is string && data.photoURL.size() <= 500
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
-    }
-
-    function isValidUserSettings(data, userId) {
-      return data.keys().hasAll(['userId', 'theme', 'accentColor', 'brokerTitle', 'defaultFollowUpDays', 'overdueAlerts', 'updatedAt'])
-        && data.keys().hasOnly(['userId', 'theme', 'accentColor', 'brokerTitle', 'defaultFollowUpDays', 'overdueAlerts', 'updatedAt'])
-        && isValidId(data.userId)
-        && data.userId == userId
-        && data.theme in ['light', 'dark']
-        && isHexColor(data.accentColor)
-        && data.brokerTitle is string && data.brokerTitle.size() <= 100
-        && data.defaultFollowUpDays is number && data.defaultFollowUpDays >= 0 && data.defaultFollowUpDays <= 365
-        && data.overdueAlerts is bool
-        && data.updatedAt is timestamp;
-    }
-
-    function isValidPipelineStage(data, stageId) {
-      return data.keys().hasAll(['id', 'userId', 'key', 'name', 'color', 'position', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'userId', 'key', 'name', 'color', 'position', 'createdAt', 'updatedAt'])
-        && isValidId(data.id)
-        && data.id == stageId
-        && isValidId(data.userId)
-        && isStageKey(data.key)
-        && data.name is string && data.name.size() >= 1 && data.name.size() <= 60
-        && isHexColor(data.color)
-        && data.position is number && data.position >= 0 && data.position <= 100
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
-    }
-
-    function isValidLead(data, leadId) {
+    function isValidBrokerPrivate(data) {
       return data.keys().hasAll([
-          'id', 'userId', 'name', 'phone', 'whatsapp', 'email', 'city', 'neighborhood',
-          'propertyType', 'purpose', 'desiredRegion', 'minPrice', 'maxPrice', 'bedrooms',
-          'parkingSpaces', 'features', 'temperature', 'source', 'stage', 'assignedTo',
-          'notes', 'nextFollowUpAt', 'lastContactAt', 'createdAt', 'updatedAt'
-        ])
-        && data.keys().hasOnly([
-          'id', 'userId', 'name', 'phone', 'whatsapp', 'email', 'city', 'neighborhood',
-          'propertyType', 'purpose', 'desiredRegion', 'minPrice', 'maxPrice', 'bedrooms',
-          'parkingSpaces', 'features', 'temperature', 'source', 'stage', 'assignedTo',
-          'notes', 'nextFollowUpAt', 'lastContactAt', 'createdAt', 'updatedAt'
-        ])
-        && isValidId(data.id)
-        && data.id == leadId
-        && isValidId(data.userId)
-        && data.name is string && data.name.size() >= 1 && data.name.size() <= 140
-        && data.phone is string && data.phone.size() <= 40
-        && data.whatsapp is string && data.whatsapp.size() <= 40
-        && data.email is string && data.email.size() <= 180
-        && data.city is string && data.city.size() <= 100
-        && data.neighborhood is string && data.neighborhood.size() <= 100
-        && data.propertyType in ['Casa', 'Apartamento', 'Terreno', 'Imóvel comercial', 'Empreendimento']
-        && data.purpose in ['Compra', 'Aluguel', 'Investimento']
-        && data.desiredRegion is string && data.desiredRegion.size() <= 160
-        && data.minPrice is number && data.minPrice >= 0 && data.minPrice <= 1000000000
-        && data.maxPrice is number && data.maxPrice >= 0 && data.maxPrice <= 1000000000
-        && data.bedrooms is number && data.bedrooms >= 0 && data.bedrooms <= 50
-        && data.parkingSpaces is number && data.parkingSpaces >= 0 && data.parkingSpaces <= 50
-        && data.features is string && data.features.size() <= 500
-        && data.temperature in ['Quente', 'Morno', 'Frio']
-        && data.source in ['Instagram', 'Facebook', 'Google', 'Site', 'Indicação', 'Portal imobiliário', 'Tráfego pago', 'Outros']
-        && isStageKey(data.stage)
-        && data.assignedTo is string && data.assignedTo.size() <= 120
-        && data.notes is string && data.notes.size() <= 3000
-        && data.nextFollowUpAt is string && data.nextFollowUpAt.size() <= 40
-        && data.lastContactAt is string && data.lastContactAt.size() <= 40
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+          'ownerUid', 'slug', 'name', 'email', 'status', 'role',
+          'whatsappConfirmed', 'watermarkEnabled', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerUid', 'slug', 'name', 'email', 'phone', 'whatsapp', 'whatsappConfirmed',
+          'creci', 'city', 'neighborhoods', 'bio', 'signature', 'avatarUrl', 'logoUrl',
+          'heroUrl', 'heroVideoUrl', 'instagram', 'website', 'watermarkEnabled',
+          'watermarkPosition', 'watermarkOpacity', 'watermarkScale', 'watermarkMargin',
+          'watermarkShadow', 'gaMeasurementId', 'status', 'role', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.ownerUid) &&
+        isValidBrokerSlug(data.slug) &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
+        isOptString(data, 'phone', 32) &&
+        isOptString(data, 'whatsapp', 32) &&
+        data.whatsappConfirmed is bool &&
+        isOptString(data, 'creci', 50) &&
+        isOptString(data, 'city', 80) &&
+        isOptString(data, 'neighborhoods', 240) &&
+        isOptString(data, 'bio', 1600) &&
+        isOptString(data, 'signature', 160) &&
+        isOptString(data, 'avatarUrl', 1000) &&
+        isOptString(data, 'logoUrl', 1000) &&
+        isOptString(data, 'heroUrl', 1000) &&
+        isOptString(data, 'heroVideoUrl', 1000) &&
+        isOptString(data, 'instagram', 120) &&
+        isOptString(data, 'website', 200) &&
+        data.watermarkEnabled is bool &&
+        (!('watermarkPosition' in data) || data.watermarkPosition in ['bottom-right', 'bottom-left', 'top-right', 'top-left', 'center']) &&
+        isOptNumber(data, 'watermarkOpacity') &&
+        isOptNumber(data, 'watermarkScale') &&
+        isOptNumber(data, 'watermarkMargin') &&
+        isOptBool(data, 'watermarkShadow') &&
+        isOptString(data, 'gaMeasurementId', 40) &&
+        data.status in ['pending', 'active', 'suspended', 'rejected'] &&
+        data.role == 'broker' &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
     }
 
-    function isValidTask(data, taskId) {
+    function isValidBrokerPublic(data) {
       return data.keys().hasAll([
-          'id', 'userId', 'leadId', 'leadName', 'title', 'description',
-          'dueDate', 'dueTime', 'priority', 'status', 'completedAt',
+          'brokerId', 'ownerUid', 'slug', 'name', 'status', 'publishedCount', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'brokerId', 'ownerUid', 'slug', 'name', 'creci', 'city', 'neighborhoods', 'bio',
+          'signature', 'avatarUrl', 'logoUrl', 'heroUrl', 'heroVideoUrl', 'instagram',
+          'website', 'confirmedWhatsapp', 'publicPhone', 'status', 'publishedCount',
           'createdAt', 'updatedAt'
-        ])
-        && data.keys().hasOnly([
-          'id', 'userId', 'leadId', 'leadName', 'title', 'description',
-          'dueDate', 'dueTime', 'priority', 'status', 'completedAt',
-          'createdAt', 'updatedAt'
-        ])
-        && isValidId(data.id)
-        && data.id == taskId
-        && isValidId(data.userId)
-        && data.leadId is string && data.leadId.size() <= 128
-        && data.leadName is string && data.leadName.size() <= 140
-        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
-        && data.description is string && data.description.size() <= 1500
-        && data.dueDate is string && data.dueDate.size() <= 20
-        && data.dueTime is string && data.dueTime.size() <= 10
-        && data.priority in ['Alta', 'Média', 'Baixa']
-        && data.status in ['Pendente', 'Em andamento', 'Concluída', 'Atrasada']
-        && data.completedAt is string && data.completedAt.size() <= 40
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        ]) &&
+        isValidId(data.brokerId) &&
+        isValidId(data.ownerUid) &&
+        data.brokerId == data.ownerUid &&
+        isValidBrokerSlug(data.slug) &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
+        isOptString(data, 'creci', 50) &&
+        isOptString(data, 'city', 80) &&
+        isOptString(data, 'neighborhoods', 240) &&
+        isOptString(data, 'bio', 1600) &&
+        isOptString(data, 'signature', 160) &&
+        isOptString(data, 'avatarUrl', 1000) &&
+        isOptString(data, 'logoUrl', 1000) &&
+        isOptString(data, 'heroUrl', 1000) &&
+        isOptString(data, 'heroVideoUrl', 1000) &&
+        isOptString(data, 'instagram', 120) &&
+        isOptString(data, 'website', 200) &&
+        isOptString(data, 'confirmedWhatsapp', 32) &&
+        isOptString(data, 'publicPhone', 32) &&
+        data.status in ['pending', 'active', 'suspended', 'rejected'] &&
+        data.publishedCount is number && data.publishedCount >= 0 && data.publishedCount <= 100000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
     }
 
-    function isValidLeadHistory(data, historyId) {
+    function isValidSlugReservation(data) {
+      return data.keys().hasAll(['slug', 'ownerUid', 'createdAt']) &&
+        data.keys().hasOnly(['slug', 'ownerUid', 'createdAt']) &&
+        isValidBrokerSlug(data.slug) &&
+        isValidId(data.ownerUid) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidProperty(data) {
       return data.keys().hasAll([
-          'id', 'userId', 'leadId', 'leadName', 'action',
-          'description', 'previousStage', 'newStage', 'createdAt'
-        ])
-        && data.keys().hasOnly([
-          'id', 'userId', 'leadId', 'leadName', 'action',
-          'description', 'previousStage', 'newStage', 'createdAt'
-        ])
-        && isValidId(data.id)
-        && data.id == historyId
-        && isValidId(data.userId)
-        && isValidId(data.leadId)
-        && data.leadName is string && data.leadName.size() <= 140
-        && data.action in ['CADASTRO', 'CONTATO', 'ETAPA', 'VISITA', 'PROPOSTA', 'OBSERVACAO', 'TAREFA', 'EDICAO']
-        && data.description is string && data.description.size() >= 1 && data.description.size() <= 1000
-        && data.previousStage is string && data.previousStage.size() <= 64
-        && data.newStage is string && data.newStage.size() <= 64
-        && data.createdAt is timestamp;
+          'ownerUid', 'brokerId', 'brokerName', 'brokerSlug', 'slug', 'code',
+          'title', 'purpose', 'type', 'city', 'neighborhood', 'status', 'featured',
+          'priceOnRequest', 'watermarkEnabled', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerUid', 'brokerId', 'brokerName', 'brokerSlug', 'brokerCreci',
+          'brokerAvatarUrl', 'brokerConfirmedWhatsapp', 'brokerPhone', 'slug', 'code',
+          'title', 'purpose', 'type', 'price', 'priceOnRequest', 'condoFee', 'iptu',
+          'city', 'neighborhood', 'addressNote', 'areaTotal', 'areaPrivate',
+          'bedrooms', 'suites', 'bathrooms', 'parkingSpots', 'description',
+          'features', 'coverUrl', 'coverOriginalUrl', 'galleryUrls', 'videoUrl',
+          'videoDuration', 'virtualTourUrl', 'watermarkEnabled', 'status',
+          'featured', 'sortOrder', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.ownerUid) &&
+        isValidId(data.brokerId) &&
+        data.ownerUid == data.brokerId &&
+        data.brokerName is string && data.brokerName.size() >= 2 && data.brokerName.size() <= 100 &&
+        isValidBrokerSlug(data.brokerSlug) &&
+        isOptString(data, 'brokerCreci', 50) &&
+        isOptString(data, 'brokerAvatarUrl', 1000) &&
+        isOptString(data, 'brokerConfirmedWhatsapp', 32) &&
+        isOptString(data, 'brokerPhone', 32) &&
+        isValidSlug(data.slug) &&
+        data.code is string && data.code.size() >= 1 && data.code.size() <= 40 &&
+        data.title is string && data.title.size() >= 3 && data.title.size() <= 140 &&
+        data.purpose in ['venda', 'aluguel'] &&
+        data.type is string && data.type.size() >= 1 && data.type.size() <= 60 &&
+        isOptNumber(data, 'price') &&
+        data.priceOnRequest is bool &&
+        isOptNumber(data, 'condoFee') &&
+        isOptNumber(data, 'iptu') &&
+        data.city is string && data.city.size() >= 1 && data.city.size() <= 80 &&
+        data.neighborhood is string && data.neighborhood.size() >= 1 && data.neighborhood.size() <= 80 &&
+        isOptString(data, 'addressNote', 180) &&
+        isOptNumber(data, 'areaTotal') &&
+        isOptNumber(data, 'areaPrivate') &&
+        isOptNumber(data, 'bedrooms') &&
+        isOptNumber(data, 'suites') &&
+        isOptNumber(data, 'bathrooms') &&
+        isOptNumber(data, 'parkingSpots') &&
+        isOptString(data, 'description', 4000) &&
+        (!('features' in data) || (
+          data.features is list &&
+          data.features.size() <= 20 &&
+          (data.features.size() == 0 || data.features[0] is string)
+        )) &&
+        isOptString(data, 'coverUrl', 1000) &&
+        isOptString(data, 'coverOriginalUrl', 1000) &&
+        (!('galleryUrls' in data) || (
+          data.galleryUrls is list &&
+          data.galleryUrls.size() <= 12 &&
+          (data.galleryUrls.size() == 0 || data.galleryUrls[0] is string)
+        )) &&
+        isOptString(data, 'videoUrl', 1000) &&
+        isOptString(data, 'videoDuration', 24) &&
+        isOptString(data, 'virtualTourUrl', 1000) &&
+        data.watermarkEnabled is bool &&
+        data.status in ['draft', 'published', 'hidden'] &&
+        data.featured is bool &&
+        isOptNumber(data, 'sortOrder') &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
     }
 
-    // -------------------------------------------------------------------------
-    // /admins/{userId} — Trusted administrator allowlist
-    // -------------------------------------------------------------------------
-    match /admins/{userId} {
-      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+    function isValidDevelopment(data) {
+      return data.keys().hasAll([
+          'ownerUid', 'brokerSlug', 'slug', 'title', 'workStatus', 'city', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerUid', 'brokerSlug', 'brokerName', 'slug', 'title', 'workStatus',
+          'city', 'neighborhood', 'typologies', 'description', 'coverUrl', 'videoUrl',
+          'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.ownerUid) &&
+        isValidBrokerSlug(data.brokerSlug) &&
+        isOptString(data, 'brokerName', 100) &&
+        isValidSlug(data.slug) &&
+        data.title is string && data.title.size() >= 3 && data.title.size() <= 140 &&
+        data.workStatus in ['lancamento', 'em_obras', 'pronto'] &&
+        data.city is string && data.city.size() >= 1 && data.city.size() <= 80 &&
+        isOptString(data, 'neighborhood', 80) &&
+        isOptString(data, 'typologies', 240) &&
+        isOptString(data, 'description', 3000) &&
+        isOptString(data, 'coverUrl', 1000) &&
+        isOptString(data, 'videoUrl', 1000) &&
+        data.status in ['draft', 'published', 'hidden'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLandingPage(data) {
+      return data.keys().hasAll([
+          'ownerUid', 'brokerSlug', 'slug', 'headline', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerUid', 'brokerSlug', 'brokerName', 'slug', 'headline', 'subheadline',
+          'propertyId', 'ctaText', 'coverUrl', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.ownerUid) &&
+        isValidBrokerSlug(data.brokerSlug) &&
+        isOptString(data, 'brokerName', 100) &&
+        isValidSlug(data.slug) &&
+        data.headline is string && data.headline.size() >= 3 && data.headline.size() <= 140 &&
+        isOptString(data, 'subheadline', 300) &&
+        isOptString(data, 'propertyId', 128) &&
+        isOptString(data, 'ctaText', 60) &&
+        isOptString(data, 'coverUrl', 1000) &&
+        data.status in ['draft', 'published', 'hidden'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLead(data) {
+      return data.keys().hasAll([
+          'brokerId', 'name', 'email', 'message', 'source', 'lgpdConsent', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'brokerId', 'propertyId', 'propertyTitle', 'name', 'email', 'phone',
+          'message', 'source', 'lgpdConsent', 'status', 'notes', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.brokerId) &&
+        isOptString(data, 'propertyId', 128) &&
+        isOptString(data, 'propertyTitle', 140) &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
+        isOptString(data, 'phone', 40) &&
+        data.message is string && data.message.size() >= 2 && data.message.size() <= 1500 &&
+        data.source in ['property', 'broker_site', 'platform', 'landing_page'] &&
+        data.lgpdConsent == true &&
+        data.status in ['new', 'contacted', 'qualified', 'archived'] &&
+        isOptString(data, 'notes', 1000) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTestimonial(data) {
+      return data.keys().hasAll(['authorName', 'quote', 'published', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['authorName', 'role', 'quote', 'published', 'createdAt', 'updatedAt']) &&
+        data.authorName is string && data.authorName.size() >= 2 && data.authorName.size() <= 100 &&
+        isOptString(data, 'role', 100) &&
+        data.quote is string && data.quote.size() >= 5 && data.quote.size() <= 600 &&
+        data.published is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['actorUid', 'action', 'targetType', 'createdAt']) &&
+        data.keys().hasOnly(['actorUid', 'actorLabel', 'action', 'targetType', 'targetId', 'summary', 'createdAt']) &&
+        isValidId(data.actorUid) &&
+        isOptString(data, 'actorLabel', 100) &&
+        data.action is string && data.action.size() >= 2 && data.action.size() <= 120 &&
+        data.targetType is string && data.targetType.size() >= 2 && data.targetType.size() <= 40 &&
+        isOptString(data, 'targetId', 128) &&
+        isOptString(data, 'summary', 280) &&
+        data.createdAt is timestamp;
+    }
+
+    // ---------------------------------------------------------
+    // Admins
+    // ---------------------------------------------------------
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && (isOwner(adminUid) || isAdmin());
       allow list: if isAdmin();
-      allow create: if isAdmin()
-        && isValidId(userId)
-        && isValidAdminRecord(incoming(), userId)
-        && incoming().createdAt == request.time;
+      allow create, update, delete: if isValidId(adminUid) && isAdmin();
+    }
+
+    // ---------------------------------------------------------
+    // Platform Config (public institutional settings)
+    // ---------------------------------------------------------
+    match /platformConfig/{configId} {
+      allow get: if isValidId(configId) && configId == 'main';
+      allow list: if false;
+      allow create, update: if isValidId(configId) && configId == 'main' && isAdmin() && isValidPlatformConfig(incoming()) &&
+        (!('updatedAt' in incoming()) || incoming().updatedAt == request.time);
+      allow delete: if false;
+    }
+
+    // ---------------------------------------------------------
+    // Brokers Private (PII strictly isolated)
+    // ---------------------------------------------------------
+    match /brokers/{brokerId} {
+      allow get: if isValidId(brokerId) && (isOwner(brokerId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(brokerId) &&
+        isOwner(brokerId) &&
+        isValidBrokerPrivate(incoming()) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().role == 'broker' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || (incoming().status == (registrationIsOpen() ? 'active' : 'pending')));
+      allow update: if isValidId(brokerId) &&
+        isValidBrokerPrivate(incoming()) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            isOwner(brokerId) &&
+            incoming().role == existing().role &&
+            incoming().status == existing().status &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'slug', 'name', 'email', 'phone', 'whatsapp', 'whatsappConfirmed', 'creci',
+              'city', 'neighborhoods', 'bio', 'signature', 'avatarUrl', 'logoUrl',
+              'heroUrl', 'heroVideoUrl', 'instagram', 'website', 'watermarkEnabled',
+              'watermarkPosition', 'watermarkOpacity', 'watermarkScale', 'watermarkMargin',
+              'watermarkShadow', 'gaMeasurementId', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(brokerId) && isAdmin();
+    }
+
+    // ---------------------------------------------------------
+    // Public Brokers Storefront (NO private email / unconfirmed phone)
+    // ---------------------------------------------------------
+    match /publicBrokers/{brokerId} {
+      allow get: if isValidId(brokerId) && (
+        existing().status == 'active' ||
+        isOwner(brokerId) ||
+        isAdmin()
+      );
+      allow list: if existing().status == 'active' || isAdmin();
+      allow create: if isValidId(brokerId) &&
+        isValidBrokerPublic(incoming()) &&
+        incoming().brokerId == brokerId &&
+        incoming().ownerUid == brokerId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            isOwner(brokerId) &&
+            exists(/databases/$(database)/documents/brokers/$(brokerId)) &&
+            incoming().status == get(/databases/$(database)/documents/brokers/$(brokerId)).data.status
+          )
+        );
+      allow update: if isValidId(brokerId) &&
+        isValidBrokerPublic(incoming()) &&
+        incoming().brokerId == existing().brokerId &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            isOwner(brokerId) &&
+            incoming().status == existing().status &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'slug', 'name', 'creci', 'city', 'neighborhoods', 'bio', 'signature',
+              'avatarUrl', 'logoUrl', 'heroUrl', 'heroVideoUrl', 'instagram', 'website',
+              'confirmedWhatsapp', 'publicPhone', 'publishedCount', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(brokerId) && isAdmin();
+    }
+
+    // ---------------------------------------------------------
+    // Slug Index (unique broker URLs /corretor/[slug])
+    // ---------------------------------------------------------
+    match /slugIndex/{slug} {
+      allow get: if isValidBrokerSlug(slug);
+      allow list: if false;
+      allow create: if isValidBrokerSlug(slug) &&
+        isSignedIn() &&
+        isValidSlugReservation(incoming()) &&
+        incoming().slug == slug &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().createdAt == request.time;
       allow update: if false;
-      allow delete: if isAdmin() && isValidId(userId);
+      allow delete: if isValidBrokerSlug(slug) && (isOwner(existing().ownerUid) || isAdmin());
     }
 
-    // -------------------------------------------------------------------------
-    // /users/{userId} — Broker PII isolated strictly to owner or admin
-    // -------------------------------------------------------------------------
-    match /users/{userId} {
-      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
-      allow list: if isAdmin();
-      allow create: if isVerified()
-        && isValidId(userId)
-        && isOwner(userId)
-        && isValidUserProfile(incoming(), userId)
-        && incoming().id == request.auth.uid
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
-      allow update: if isVerified()
-        && isValidId(userId)
-        && isValidUserProfile(incoming(), userId)
-        && incoming().id == existing().id
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && (
-          isAdmin()
-          || (
-            isOwner(userId)
-            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'email', 'phone', 'photoURL', 'updatedAt'])
+    // ---------------------------------------------------------
+    // Properties (Multi-tenant isolation)
+    // ---------------------------------------------------------
+    match /properties/{propertyId} {
+      allow get: if isValidId(propertyId) && (
+        existing().status == 'published' ||
+        isOwner(existing().ownerUid) ||
+        isAdmin()
+      );
+      allow list: if existing().status == 'published' ||
+        (isSignedIn() && existing().ownerUid == request.auth.uid) ||
+        isAdmin();
+      allow create: if isValidId(propertyId) &&
+        isSignedIn() &&
+        isValidProperty(incoming()) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().brokerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            exists(/databases/$(database)/documents/brokers/$(request.auth.uid)) &&
+            get(/databases/$(database)/documents/brokers/$(request.auth.uid)).data.status != 'suspended' &&
+            get(/databases/$(database)/documents/brokers/$(request.auth.uid)).data.status != 'rejected'
           )
         );
-      allow delete: if isAdmin() && isValidId(userId);
-    }
-
-    // -------------------------------------------------------------------------
-    // /settings/{userId}
-    // -------------------------------------------------------------------------
-    match /settings/{userId} {
-      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
-      allow list: if isAdmin();
-      allow create: if isVerified()
-        && isValidId(userId)
-        && isOwner(userId)
-        && isValidUserSettings(incoming(), userId)
-        && incoming().userId == request.auth.uid
-        && incoming().updatedAt == request.time;
-      allow update: if isVerified()
-        && isValidId(userId)
-        && isValidUserSettings(incoming(), userId)
-        && incoming().userId == existing().userId
-        && incoming().updatedAt == request.time
-        && (
-          isAdmin()
-          || (
-            isOwner(userId)
-            && incoming().diff(existing()).affectedKeys().hasOnly(['theme', 'accentColor', 'brokerTitle', 'defaultFollowUpDays', 'overdueAlerts', 'updatedAt'])
+      allow update: if isValidId(propertyId) &&
+        isValidProperty(incoming()) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().brokerId == existing().brokerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            isOwner(existing().ownerUid) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'brokerName', 'brokerSlug', 'brokerCreci', 'brokerAvatarUrl',
+              'brokerConfirmedWhatsapp', 'brokerPhone', 'slug', 'code', 'title',
+              'purpose', 'type', 'price', 'priceOnRequest', 'condoFee', 'iptu',
+              'city', 'neighborhood', 'addressNote', 'areaTotal', 'areaPrivate',
+              'bedrooms', 'suites', 'bathrooms', 'parkingSpots', 'description',
+              'features', 'coverUrl', 'coverOriginalUrl', 'galleryUrls', 'videoUrl',
+              'videoDuration', 'virtualTourUrl', 'watermarkEnabled', 'status',
+              'featured', 'sortOrder', 'updatedAt'
+            ])
           )
         );
-      allow delete: if isAdmin() && isValidId(userId);
+      allow delete: if isValidId(propertyId) && (isOwner(existing().ownerUid) || isAdmin());
     }
 
-    // -------------------------------------------------------------------------
-    // /pipeline_stages/{stageId}
-    // -------------------------------------------------------------------------
-    match /pipeline_stages/{stageId} {
-      allow get: if isValidId(stageId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
-      allow create: if isVerified()
-        && isValidId(stageId)
-        && isValidPipelineStage(incoming(), stageId)
-        && (incoming().userId == request.auth.uid || isAdmin())
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
-      allow update: if isVerified()
-        && isValidId(stageId)
-        && isValidPipelineStage(incoming(), stageId)
-        && incoming().id == existing().id
-        && incoming().userId == existing().userId
-        && incoming().key == existing().key
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && (
-          isAdmin()
-          || (
-            existing().userId == request.auth.uid
-            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'color', 'position', 'updatedAt'])
+    // ---------------------------------------------------------
+    // Developments (Empreendimentos)
+    // ---------------------------------------------------------
+    match /developments/{developmentId} {
+      allow get: if isValidId(developmentId) && (
+        existing().status == 'published' ||
+        isOwner(existing().ownerUid) ||
+        isAdmin()
+      );
+      allow list: if existing().status == 'published' ||
+        (isSignedIn() && existing().ownerUid == request.auth.uid) ||
+        isAdmin();
+      allow create: if isValidId(developmentId) &&
+        isSignedIn() &&
+        isValidDevelopment(incoming()) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            exists(/databases/$(database)/documents/brokers/$(request.auth.uid)) &&
+            get(/databases/$(database)/documents/brokers/$(request.auth.uid)).data.status != 'suspended' &&
+            get(/databases/$(database)/documents/brokers/$(request.auth.uid)).data.status != 'rejected'
           )
         );
-      allow delete: if isVerified()
-        && isValidId(stageId)
-        && (existing().userId == request.auth.uid || isAdmin());
+      allow update: if isValidId(developmentId) &&
+        isValidDevelopment(incoming()) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            isOwner(existing().ownerUid) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'brokerSlug', 'brokerName', 'slug', 'title', 'workStatus', 'city',
+              'neighborhood', 'typologies', 'description', 'coverUrl', 'videoUrl',
+              'status', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(developmentId) && (isOwner(existing().ownerUid) || isAdmin());
     }
 
-    // -------------------------------------------------------------------------
-    // /leads/{leadId}
-    // -------------------------------------------------------------------------
+    // ---------------------------------------------------------
+    // Landing Pages (/oferta/[slug])
+    // ---------------------------------------------------------
+    match /landingPages/{lpId} {
+      allow get: if isValidId(lpId) && (
+        existing().status == 'published' ||
+        isOwner(existing().ownerUid) ||
+        isAdmin()
+      );
+      allow list: if existing().status == 'published' ||
+        (isSignedIn() && existing().ownerUid == request.auth.uid) ||
+        isAdmin();
+      allow create: if isValidId(lpId) &&
+        isSignedIn() &&
+        isValidLandingPage(incoming()) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            exists(/databases/$(database)/documents/brokers/$(request.auth.uid)) &&
+            get(/databases/$(database)/documents/brokers/$(request.auth.uid)).data.status != 'suspended' &&
+            get(/databases/$(database)/documents/brokers/$(request.auth.uid)).data.status != 'rejected'
+          )
+        );
+      allow update: if isValidId(lpId) &&
+        isValidLandingPage(incoming()) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            isOwner(existing().ownerUid) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'brokerSlug', 'brokerName', 'slug', 'headline', 'subheadline',
+              'propertyId', 'ctaText', 'coverUrl', 'status', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(lpId) && (isOwner(existing().ownerUid) || isAdmin());
+    }
+
+    // ---------------------------------------------------------
+    // Leads (Strictly isolated per brokerId or platform admin)
+    // ---------------------------------------------------------
     match /leads/{leadId} {
-      allow get: if isValidId(leadId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
-      allow create: if isVerified()
-        && isValidId(leadId)
-        && isValidLead(incoming(), leadId)
-        && (incoming().userId == request.auth.uid || isAdmin())
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
-      allow update: if isVerified()
-        && isValidId(leadId)
-        && isValidLead(incoming(), leadId)
-        && incoming().id == existing().id
-        && incoming().userId == existing().userId
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && (
-          isAdmin()
-          || (
-            existing().userId == request.auth.uid
-            && (
-              incoming().diff(existing()).affectedKeys().hasOnly(['stage', 'lastContactAt', 'updatedAt'])
-              || incoming().diff(existing()).affectedKeys().hasOnly([
-                'name', 'phone', 'whatsapp', 'email', 'city', 'neighborhood',
-                'propertyType', 'purpose', 'desiredRegion', 'minPrice', 'maxPrice',
-                'bedrooms', 'parkingSpaces', 'features', 'temperature', 'source',
-                'stage', 'assignedTo', 'notes', 'nextFollowUpAt', 'lastContactAt', 'updatedAt'
-              ])
-            )
+      allow get: if isValidId(leadId) && (
+        isAdmin() ||
+        (isSignedIn() && existing().brokerId == request.auth.uid)
+      );
+      allow list: if isAdmin() || (isSignedIn() && existing().brokerId == request.auth.uid);
+      allow create: if isValidId(leadId) &&
+        isValidLead(incoming()) &&
+        incoming().status == 'new' &&
+        incoming().lgpdConsent == true &&
+        (!('notes' in incoming()) || incoming().notes == '') &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          incoming().brokerId == 'platform' ||
+          exists(/databases/$(database)/documents/publicBrokers/$(incoming().brokerId))
+        );
+      allow update: if isValidId(leadId) &&
+        isValidLead(incoming()) &&
+        incoming().brokerId == existing().brokerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            isSignedIn() &&
+            existing().brokerId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'notes', 'updatedAt'])
           )
         );
-      allow delete: if isVerified()
-        && isValidId(leadId)
-        && (existing().userId == request.auth.uid || isAdmin());
+      allow delete: if isValidId(leadId) && (
+        isAdmin() ||
+        (isSignedIn() && existing().brokerId == request.auth.uid)
+      );
     }
 
-    // -------------------------------------------------------------------------
-    // /tasks/{taskId}
-    // -------------------------------------------------------------------------
-    match /tasks/{taskId} {
-      allow get: if isValidId(taskId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
-      allow create: if isVerified()
-        && isValidId(taskId)
-        && isValidTask(incoming(), taskId)
-        && (incoming().userId == request.auth.uid || isAdmin())
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && (incoming().leadId == '' || isLeadOwner(incoming().leadId) || isAdmin());
-      allow update: if isVerified()
-        && isValidId(taskId)
-        && isValidTask(incoming(), taskId)
-        && incoming().id == existing().id
-        && incoming().userId == existing().userId
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && (
-          isAdmin()
-          || (
-            existing().userId == request.auth.uid
-            && (incoming().leadId == '' || incoming().leadId == existing().leadId || isLeadOwner(incoming().leadId))
-            && (
-              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'completedAt', 'updatedAt'])
-              || incoming().diff(existing()).affectedKeys().hasOnly([
-                'leadId', 'leadName', 'title', 'description', 'dueDate', 'dueTime',
-                'priority', 'status', 'completedAt', 'updatedAt'
-              ])
-            )
-          )
-        );
-      allow delete: if isVerified()
-        && isValidId(taskId)
-        && (existing().userId == request.auth.uid || isAdmin());
+    // ---------------------------------------------------------
+    // Testimonials (Admin managed only)
+    // ---------------------------------------------------------
+    match /testimonials/{testimonialId} {
+      allow get: if isValidId(testimonialId) && (existing().published == true || isAdmin());
+      allow list: if existing().published == true || isAdmin();
+      allow create: if isValidId(testimonialId) && isAdmin() && isValidTestimonial(incoming()) &&
+        incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(testimonialId) && isAdmin() && isValidTestimonial(incoming()) &&
+        incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['authorName', 'role', 'quote', 'published', 'updatedAt']);
+      allow delete: if isValidId(testimonialId) && isAdmin();
     }
 
-    // -------------------------------------------------------------------------
-    // /lead_history/{historyId} — Immutable append-only audit log per lead
-    // -------------------------------------------------------------------------
-    match /lead_history/{historyId} {
-      allow get: if isValidId(historyId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
-      allow create: if isVerified()
-        && isValidId(historyId)
-        && isValidLeadHistory(incoming(), historyId)
-        && (incoming().userId == request.auth.uid || isAdmin())
-        && incoming().createdAt == request.time
-        && (
-          isAdmin()
-          || (
-            existsAfter(/databases/$(database)/documents/leads/$(incoming().leadId))
-            && getAfter(/databases/$(database)/documents/leads/$(incoming().leadId)).data.userId == request.auth.uid
-          )
-        );
-      allow update: if false;
-      allow delete: if isVerified()
-        && isValidId(historyId)
-        && (existing().userId == request.auth.uid || isAdmin());
+    // ---------------------------------------------------------
+    // Audit Logs (Admin read, verified write without secrets)
+    // ---------------------------------------------------------
+    match /auditLogs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(logId) &&
+        isSignedIn() &&
+        isValidAuditLog(incoming()) &&
+        incoming().actorUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update, delete: if false;
     }
   }
 }

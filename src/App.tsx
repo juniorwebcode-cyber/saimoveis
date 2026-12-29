@@ -1,119 +1,94 @@
-import type { ReactNode } from 'react';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
-import { AppLayout } from './components/AppLayout';
-import { BrandMark } from './components/BrandMark';
+import { useEffect } from 'react';
+import { BrowserRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { AuthProvider } from './context/AuthContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { AuthProvider, useAuth } from './context/AuthContext';
-import { CRMProvider } from './context/CRMContext';
-import { ToastProvider } from './context/ToastContext';
-import { AdminPage } from './pages/AdminPage';
-import { DashboardPage } from './pages/DashboardPage';
-import { LeadDetailPage } from './pages/LeadDetailPage';
-import { LeadsPage } from './pages/LeadsPage';
+import { ToastProvider } from './components/Toast';
+import { Preloader } from './components/Preloader';
+import { ScrollProgress } from './components/ScrollProgress';
+import { Navbar } from './components/Navbar';
+import { Footer } from './components/Footer';
+import { VirtualAssistant } from './components/VirtualAssistant';
+import { HomePage } from './pages/HomePage';
+import { CatalogPage } from './pages/CatalogPage';
+import { PropertyDetailPage } from './pages/PropertyDetailPage';
+import { BrokersDirectoryPage } from './pages/BrokersDirectoryPage';
+import { BrokerSitePage } from './pages/BrokerSitePage';
+import { LandingPageView } from './pages/LandingPageView';
+import { PrivacyPage } from './pages/PrivacyPage';
 import { LoginPage } from './pages/LoginPage';
-import { PipelinePage } from './pages/PipelinePage';
-import { ReportsPage } from './pages/ReportsPage';
-import { SettingsPage } from './pages/SettingsPage';
-import { TasksPage } from './pages/TasksPage';
+import { BrokerPanelPage } from './pages/BrokerPanelPage';
+import { AdminPage } from './pages/AdminPage';
 
-function ProtectedRoute({ children }: { children: ReactNode }) {
-  const { user, authReady } = useAuth();
+function ScrollManager() {
+  const { pathname, hash } = useLocation();
 
-  if (!authReady) {
-    return (
-      <div className="min-h-screen flex flex-col items-center justify-center bg-[#F6F8FB] dark:bg-[#0B1120] gap-4">
-        <BrandMark />
-        <div className="w-6 h-6 rounded-full border-2 border-slate-300 dark:border-slate-700 border-t-[#0C1E3C] dark:border-t-blue-400 animate-spin" />
-      </div>
-    );
-  }
+  useEffect(() => {
+    if (hash) {
+      const target = document.getElementById(hash.slice(1));
+      if (target) {
+        target.scrollIntoView({ behavior: 'smooth' });
+        return;
+      }
+    }
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }, [pathname, hash]);
 
-  if (!user) {
-    return <Navigate to="/login" replace />;
-  }
+  return null;
+}
 
-  return <AppLayout>{children}</AppLayout>;
+function PlatformLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="min-h-screen flex flex-col bg-white text-[#0F172A]">
+      <Navbar />
+      <main className="flex-1">{children}</main>
+      <Footer />
+    </div>
+  );
 }
 
 export default function App() {
   return (
     <ErrorBoundary>
-      <ToastProvider>
-        <AuthProvider>
-          <CRMProvider>
-            <BrowserRouter>
-              <Routes>
-                <Route path="/login" element={<LoginPage />} />
-                <Route
-                  path="/"
-                  element={
-                    <ProtectedRoute>
-                      <DashboardPage />
-                    </ProtectedRoute>
-                  }
-                />
-                <Route
-                  path="/pipeline"
-                  element={
-                    <ProtectedRoute>
-                      <PipelinePage />
-                    </ProtectedRoute>
-                  }
-                />
-                <Route
-                  path="/leads"
-                  element={
-                    <ProtectedRoute>
-                      <LeadsPage />
-                    </ProtectedRoute>
-                  }
-                />
-                <Route
-                  path="/leads/:id"
-                  element={
-                    <ProtectedRoute>
-                      <LeadDetailPage />
-                    </ProtectedRoute>
-                  }
-                />
-                <Route
-                  path="/tasks"
-                  element={
-                    <ProtectedRoute>
-                      <TasksPage />
-                    </ProtectedRoute>
-                  }
-                />
-                <Route
-                  path="/reports"
-                  element={
-                    <ProtectedRoute>
-                      <ReportsPage />
-                    </ProtectedRoute>
-                  }
-                />
-                <Route
-                  path="/settings"
-                  element={
-                    <ProtectedRoute>
-                      <SettingsPage />
-                    </ProtectedRoute>
-                  }
-                />
-                <Route
-                  path="/admin"
-                  element={
-                    <ProtectedRoute>
-                      <AdminPage />
-                    </ProtectedRoute>
-                  }
-                />
-                <Route path="*" element={<Navigate to="/" replace />} />
-              </Routes>
-            </BrowserRouter>
-          </CRMProvider>
-        </AuthProvider>
-      </ToastProvider>
+      <AuthProvider>
+        <ToastProvider>
+          <BrowserRouter>
+            <ScrollManager />
+            <ScrollProgress />
+            <Preloader />
+            <VirtualAssistant />
+            <div className="sa-grain" aria-hidden="true" />
+            <Routes>
+              <Route path="/" element={<PlatformLayout><HomePage /></PlatformLayout>} />
+              <Route path="/imoveis" element={<PlatformLayout><CatalogPage /></PlatformLayout>} />
+              <Route path="/imovel/:slug" element={<PlatformLayout><PropertyDetailPage /></PlatformLayout>} />
+              <Route path="/corretores" element={<PlatformLayout><BrokersDirectoryPage /></PlatformLayout>} />
+              <Route path="/privacidade" element={<PlatformLayout><PrivacyPage /></PlatformLayout>} />
+              <Route path="/login" element={<PlatformLayout><LoginPage /></PlatformLayout>} />
+              <Route path="/painel" element={<BrokerPanelPage />} />
+              <Route path="/admin" element={<AdminPage />} />
+              <Route path="/corretor/:slug" element={<BrokerSitePage />} />
+              <Route path="/oferta/:slug" element={<LandingPageView />} />
+              <Route
+                path="*"
+                element={
+                  <PlatformLayout>
+                    <div className="max-w-xl mx-auto px-6 py-28 text-center">
+                      <p className="text-[11px] tracking-[0.18em] uppercase text-[#1E6BB8] mb-3">404</p>
+                      <h1 className="font-display text-5xl text-[#0B3A6E] mb-4">Página não encontrada</h1>
+                      <a
+                        href="/"
+                        className="inline-flex px-6 py-3 bg-[#0B3A6E] text-white text-sm font-semibold rounded-full hover:bg-[#0A4A8A]"
+                      >
+                        Voltar ao início
+                      </a>
+                    </div>
+                  </PlatformLayout>
+                }
+              />
+            </Routes>
+          </BrowserRouter>
+        </ToastProvider>
+      </AuthProvider>
     </ErrorBoundary>
   );
 }
